@@ -1,0 +1,50 @@
+# generated: 2026-07-11T12:45:40+05:30
+# last_updated: 2026-07-11T12:45:40+05:30
+# project: codex-invoke-claude-plugin
+# project_key: NOKEY
+# tracking_system: file-system
+# story_location: /Users/maneesh/Developer/personal-project/codex-invoke-claude-plugin/_bmad-output/implementation-artifacts
+
+# STATUS DEFINITIONS:
+# ==================
+# Epic Status:
+#   - backlog: Epic not yet started
+#   - in-progress: Epic actively being worked on
+#   - done: All stories in epic completed
+#
+# Epic Status Transitions:
+#   - backlog -> in-progress: Automatically when first story is created
+#   - in-progress -> done: Manually when all stories reach done
+#
+# Story Status:
+#   - backlog: Story only exists in epic file
+#   - ready-for-dev: Story file created in stories folder
+#   - in-progress: Developer actively working on implementation
+#   - review: Ready for code review
+#   - done: Story completed
+#
+# Retrospective Status:
+#   - optional: Can be completed but is not required
+#   - done: Retrospective has been completed
+#
+# Action Item Status:
+#   - open: Committed during a retrospective, not yet addressed
+#   - in-progress: Actively being worked on
+#   - done: Completed
+#
+# WORKFLOW NOTES:
+# ===============
+# - Epic transitions to in-progress when its first story is created
+# - Stories can be worked in parallel if team capacity allows
+# - Developer typically creates the next story after the previous one is done
+# - Dev moves a story to review before code review
+# - Retrospective action items are tracked in an action_items section
+
+generated: 2026-07-11T12:45:40+05:30
+last_updated: 2026-07-11T12:45:40+05:30
+project: codex-invoke-claude-plugin
+project_key: NOKEY
+tracking_system: file-system
+story_location: /Users/maneesh/Developer/personal-project/codex-invoke-claude-plugin/_bmad-output/implementation-artifacts
+
+development_status: {}
