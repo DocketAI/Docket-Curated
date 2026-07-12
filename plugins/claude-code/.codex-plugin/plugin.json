@@ -1,0 +1,22 @@
+{
+  "name": "claude-code",
+  "version": "0.1.0",
+  "description": "Invoke and communicate with the user's existing Claude Code CLI and native sessions from Codex.",
+  "author": {
+    "name": "Maneesh"
+  },
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Claude Code Bridge",
+    "shortDescription": "Invoke the existing Claude Code CLI",
+    "longDescription": "Adds an invoke-claude skill that lets Codex use the user's existing Claude Code CLI and its native sessions.",
+    "developerName": "Maneesh",
+    "category": "Developer Tools",
+    "capabilities": [
+      "Interactive"
+    ],
+    "defaultPrompt": [
+      "Use the invoke-claude skill for this task."
+    ]
+  }
+}

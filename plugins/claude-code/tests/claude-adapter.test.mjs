@@ -1,0 +1,1039 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import test from "node:test";
+
+const pluginRoot = fileURLToPath(new URL("../", import.meta.url));
+const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));
+const adapterPath = join(pluginRoot, "scripts", "claude-adapter.mjs");
+
+const readinessKeys = [
+  "authenticated",
+  "claudeVersion",
+  "missingCapabilities",
+  "nativeError",
+  "nextSteps",
+  "stage",
+  "status",
+];
+
+const probeArguments = [
+  ["--version"],
+  ["--help"],
+  ["agents", "--help"],
+  ["auth", "status", "--help"],
+  ["logs", "--help"],
+  ["attach", "--help"],
+  ["stop", "--help"],
+  ["auth", "status", "--json"],
+];
+
+const ownedForegroundArguments = [
+  "-p",
+  "--input-format",
+  "text",
+  "--output-format",
+  "json",
+];
+
+const reservedNativeOptions = [
+  "-p",
+  "--print",
+  "--input-format",
+  "--output-format",
+  "--bg",
+  "--background",
+  "-c",
+  "--continue",
+  "-r",
+  "--resume",
+  "--session-id",
+  "--fork-session",
+  "--from-pr",
+  "--no-session-persistence",
+  "--replay-user-messages",
+  "--include-partial-messages",
+  "--include-hook-events",
+  "--prompt-suggestions",
+];
+
+const defaultResponses = () => ({
+  [JSON.stringify(["--version"])]: { status: 0, stdout: "2.1.207 (Claude Code)\n" },
+  [JSON.stringify(["--help"])]: {
+    status: 0,
+    stdout: [
+      "Usage: claude [options] [command] [prompt]",
+      "                            only works with --output-format=stream-json",
+      "--print",
+      "--input-format <format> Input format:",
+      '                            "text" (default), or "stream-json"',
+      "                            (choices: \"text\", \"stream-json\")",
+      "--output-format <format> Output format:",
+      '                            "text", "json", or "stream-json"',
+      "--resume <session-id>",
+      "--session-id <uuid>",
+      "--bg",
+      "--permission-mode <mode>",
+      "--allowed-tools <tools>",
+      "--disallowed-tools <tools>",
+    ].join("\n"),
+  },
+  [JSON.stringify(["agents", "--help"])]: {
+    status: 0,
+    stdout: "Usage: claude agents [options]\n--json\n--all\n--cwd <path>\n",
+  },
+  [JSON.stringify(["auth", "status", "--help"])]: {
+    status: 0,
+    stdout: "Usage: claude auth status [options]\n--json\n",
+  },
+  [JSON.stringify(["logs", "--help"])]: {
+    status: 0,
+    stdout: "Usage: claude logs <id>\n",
+  },
+  [JSON.stringify(["attach", "--help"])]: {
+    status: 0,
+    stdout: "Usage: claude attach <id>\n",
+  },
+  [JSON.stringify(["stop", "--help"])]: {
+    status: 0,
+    stdout: "Usage: claude stop <id>\n",
+  },
+  [JSON.stringify(["auth", "status", "--json"])]: {
+    status: 0,
+    stdout: '{"loggedIn":true,"authMethod":"oauth"}\n',
+  },
+});
+
+const createFakeClaude = () => {
+  const directory = mkdtempSync(join(tmpdir(), "invoke-claude-"));
+  const executable = join(directory, "claude");
+  const log = join(directory, "calls.jsonl");
+  writeFileSync(
+    executable,
+    [
+      `#!${process.execPath}`,
+      'import { appendFileSync, readFileSync, writeFileSync } from "node:fs";',
+      "const args = process.argv.slice(2);",
+      'const stdin = readFileSync(0, "utf8");',
+      "const invocation = {",
+      "  args,",
+      "  cwd: process.cwd(),",
+      "  sentinel: process.env.FAKE_CLAUDE_SENTINEL,",
+      "  stdin,",
+      "};",
+      'appendFileSync(process.env.FAKE_CLAUDE_LOG, `${JSON.stringify(invocation)}\\n`);',
+      "const responses = JSON.parse(process.env.FAKE_CLAUDE_RESPONSES);",
+      "const response = responses[JSON.stringify(args)] ?? {",
+      "  status: 97,",
+      '  stderr: `unexpected fake Claude invocation: ${JSON.stringify(args)}\\n`,',
+      "};",
+      'if (response.stdout) writeFileSync(1, response.stdout);',
+      'if (response.stdoutBytes) writeFileSync(1, "x".repeat(response.stdoutBytes));',
+      'if (response.stderr) writeFileSync(2, response.stderr);',
+      "if (response.signal) process.kill(process.pid, response.signal);",
+      "if (response.hang) setInterval(() => {}, 1_000);",
+      "else process.exit(response.status);",
+      "",
+    ].join("\n"),
+  );
+  chmodSync(executable, 0o755);
+  return { directory, executable, log };
+};
+
+const runAdapter = ({
+  args = ["check", "--cwd", repoRoot],
+  responses = defaultResponses(),
+  pathMode = "fake",
+  nodeArgs = [],
+  input,
+} = {}) => {
+  const fake = createFakeClaude();
+  if (pathMode === "non-executable") chmodSync(fake.executable, 0o644);
+  const env = {
+    ...process.env,
+    PATH: pathMode === "missing" ? join(fake.directory, "missing") : fake.directory,
+    FAKE_CLAUDE_LOG: fake.log,
+    FAKE_CLAUDE_RESPONSES: JSON.stringify(responses),
+    FAKE_CLAUDE_SENTINEL: "inherited",
+  };
+  const result = spawnSync(process.execPath, [...nodeArgs, adapterPath, ...args], {
+    cwd: repoRoot,
+    encoding: "utf8",
+    env,
+    input,
+    maxBuffer: 4 * 1024 * 1024,
+    shell: false,
+    timeout: 20_000,
+  });
+  const invocations = existsSync(fake.log)
+    ? readFileSync(fake.log, "utf8")
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line))
+    : [];
+  const calls = invocations.map(({ args: invocationArgs }) => invocationArgs);
+  rmSync(fake.directory, { force: true, recursive: true });
+  return { result, calls, invocations };
+};
+
+const parseReadiness = (result) => {
+  assert.equal(result.stderr, "");
+  const record = JSON.parse(result.stdout);
+  assert.deepEqual(Object.keys(record).sort(), readinessKeys);
+  assert.ok(Array.isArray(record.missingCapabilities));
+  assert.ok(Array.isArray(record.nextSteps));
+  return record;
+};
+
+const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
+
+test("package and discovery contract is exact", () => {
+  const marketplace = readJson(join(repoRoot, ".agents", "plugins", "marketplace.json"));
+  assert.deepEqual(marketplace, {
+    name: "codex-invoke-claude",
+    interface: { displayName: "Codex Invoke Claude" },
+    plugins: [
+      {
+        name: "claude-code",
+        source: { source: "local", path: "./plugins/claude-code" },
+        policy: { installation: "AVAILABLE", authentication: "ON_INSTALL" },
+        category: "Developer Tools",
+      },
+    ],
+  });
+
+  const manifest = readJson(join(pluginRoot, ".codex-plugin", "plugin.json"));
+  assert.deepEqual(Object.keys(manifest).sort(), [
+    "author",
+    "description",
+    "interface",
+    "name",
+    "skills",
+    "version",
+  ]);
+  assert.equal(manifest.name, "claude-code");
+  assert.equal(manifest.version, "0.1.0");
+  assert.equal(manifest.skills, "./skills/");
+  assert.deepEqual(Object.keys(manifest.author), ["name"]);
+  assert.equal(manifest.author.name, "Maneesh");
+  assert.deepEqual(Object.keys(manifest.interface).sort(), [
+    "capabilities",
+    "category",
+    "defaultPrompt",
+    "developerName",
+    "displayName",
+    "longDescription",
+    "shortDescription",
+  ]);
+  for (const field of [
+    "description",
+    "displayName",
+    "shortDescription",
+    "longDescription",
+    "developerName",
+    "category",
+  ]) {
+    const value = field === "description" ? manifest[field] : manifest.interface[field];
+    assert.equal(typeof value, "string");
+    assert.ok(value.trim());
+  }
+  for (const field of ["capabilities", "defaultPrompt"]) {
+    const values = manifest.interface[field];
+    assert.ok(Array.isArray(values) && values.length > 0);
+    assert.ok(values.every((value) => typeof value === "string" && value.trim()));
+  }
+
+  const skill = readFileSync(join(pluginRoot, "skills", "invoke-claude", "SKILL.md"), "utf8");
+  const frontmatterMatch = skill.match(/^---\n([\s\S]*?)\n---\n/);
+  assert.ok(frontmatterMatch);
+  const frontmatterLines = frontmatterMatch[1].split("\n");
+  assert.equal(frontmatterLines.length, 2);
+  const frontmatter = Object.fromEntries(
+    frontmatterLines.map((line) => {
+      const separator = line.indexOf(":");
+      assert.notEqual(separator, -1);
+      return [line.slice(0, separator), line.slice(separator + 1).trim()];
+    }),
+  );
+  assert.deepEqual(Object.keys(frontmatter).sort(), ["description", "name"]);
+  assert.equal(frontmatter.name, "invoke-claude");
+  assert.ok(frontmatter.description);
+  assert.match(skill, /\$claude-code:invoke-claude/);
+
+  const requiredFiles = [
+    ".agents/plugins/marketplace.json",
+    "README.md",
+    "plugins/claude-code/.codex-plugin/plugin.json",
+    "plugins/claude-code/skills/invoke-claude/SKILL.md",
+    "plugins/claude-code/scripts/claude-adapter.mjs",
+    "plugins/claude-code/tests/claude-adapter.test.mjs",
+  ];
+  assert.ok(requiredFiles.every((path) => existsSync(join(repoRoot, path))));
+
+  assert.deepEqual(readdirSync(pluginRoot, { recursive: true }).sort(), [
+    ".codex-plugin",
+    ".codex-plugin/plugin.json",
+    "scripts",
+    "scripts/claude-adapter.mjs",
+    "skills",
+    "skills/invoke-claude",
+    "skills/invoke-claude/SKILL.md",
+    "tests",
+    "tests/claude-adapter.test.mjs",
+  ]);
+
+  for (const path of [
+    "package.json",
+    "package-lock.json",
+    "npm-shrinkwrap.json",
+    "pnpm-lock.yaml",
+    "yarn.lock",
+    "bun.lock",
+    "bun.lockb",
+    "deno.json",
+    "deno.jsonc",
+  ]) {
+    assert.equal(existsSync(join(repoRoot, path)), false);
+    assert.equal(existsSync(join(pluginRoot, path)), false);
+  }
+
+  const readme = readFileSync(join(repoRoot, "README.md"), "utf8");
+  assert.match(readme, /codex plugin marketplace add <repository-root>/);
+  assert.match(readme, /codex plugin add claude-code@codex-invoke-claude/);
+  assert.match(readme, /\$claude-code:invoke-claude/);
+  assert.match(readme, /check --cwd <absolute-repository-path>/);
+  assert.match(readme, /ready.*missing.*unsupported.*unauthenticated.*unusable/s);
+  assert.match(readme, /run --cwd <absolute-repository-path> \[--ephemeral\]/);
+  assert.match(readme, /stdin\/input channel and close EOF/);
+  assert.match(readme, /Do not interpolate the task into a shell command/);
+  assert.match(readme, /--ephemeral.*--no-session-persistence/);
+  assert.match(readme, /non-conflicting Claude options.*adapter `--` delimiter/);
+  assert.match(readme, /Native stdout, stderr, and numeric exit status pass through/);
+});
+
+test("discovery content remains approved and policy-neutral", () => {
+  const manifest = readJson(join(pluginRoot, ".codex-plugin", "plugin.json"));
+  const skill = readFileSync(join(pluginRoot, "skills", "invoke-claude", "SKILL.md"), "utf8");
+  assert.equal(
+    manifest.description,
+    "Invoke and communicate with the user's existing Claude Code CLI and native sessions from Codex.",
+  );
+  assert.deepEqual(manifest.interface, {
+    displayName: "Claude Code Bridge",
+    shortDescription: "Invoke the existing Claude Code CLI",
+    longDescription:
+      "Adds an invoke-claude skill that lets Codex use the user's existing Claude Code CLI and its native sessions.",
+    developerName: "Maneesh",
+    category: "Developer Tools",
+    capabilities: ["Interactive"],
+    defaultPrompt: ["Use the invoke-claude skill for this task."],
+  });
+  assert.equal(
+    skill,
+    [
+      "---",
+      "name: invoke-claude",
+      "description: Provides a bridge for Codex to invoke and communicate with the user's existing Claude Code CLI and native sessions.",
+      "---",
+      "",
+      "# Invoke Claude",
+      "",
+      "Use `$claude-code:invoke-claude` to load this capability from the `claude-code` Plugin.",
+      "",
+      "## Readiness gate",
+      "",
+      "Before delegating any Claude work, derive the Plugin root from this loaded `SKILL.md` absolute path. From `skills/invoke-claude/SKILL.md`, the adapter is `../../scripts/claude-adapter.mjs`.",
+      "",
+      "Run the adapter using absolute paths:",
+      "",
+      "```text",
+      "node <absolute-adapter-path> check --cwd <absolute-repository-path>",
+      "```",
+      "",
+      "Continue only when the process exits `0` and its JSON status is `ready`. For every other status, present the unchanged readiness record and its `nextSteps`, then stop. Never execute a next step automatically and never start delegated Claude work after a non-ready result.",
+      "",
+      "The readiness command only inspects the active Node runtime and the existing Claude CLI's version, help, and authentication status. It does not install, upgrade, configure, authenticate, list sessions, or start a Claude task.",
+      "",
+      "## Fresh foreground run",
+      "",
+      "After readiness reports `ready`, launch the absolute adapter command without embedding the delegated task in the shell command:",
+      "",
+      "```text",
+      "node <absolute-adapter-path> run --cwd <absolute-repository-path> [--ephemeral] [-- <native-options...>]",
+      "```",
+      "",
+      "Write the exact task through the host process API's stdin/input channel, then close EOF. Do not use `echo`, `printf`, command substitution, or an interpolating heredoc. The adapter consumes helper stdin once and gives native Claude EOF.",
+      "",
+      "The adapter enforces foreground print mode with text input and JSON output. `--ephemeral` disables native session persistence. Tokens after the adapter `--` delimiter pass to Claude unchanged when they do not conflict with Plugin-owned execution, identity, persistence, or output controls. Permission bypass is never added; an explicit caller-supplied native bypass remains subject to Codex and Claude authority boundaries.",
+      "",
+      "Return native stdout, stderr, and exit status without a Plugin result envelope or substitute answer. Only when Claude, the shell, or the Codex host supplies an explicit truncation signal, add a separate `PARTIAL OUTPUT` label outside the unchanged payload and retain the exact Session Identifier or resume reference. Without an explicit signal, make no truncation claim.",
+      "",
+      "Resume, handoff, background lifecycle, consultation, review, write delegation, and concurrency recipes are added by later Plugin stories.",
+      "",
+    ].join("\n"),
+  );
+});
+
+test("check reports ready with the exact schema and safe probe sequence", () => {
+  const { result, calls, invocations } = runAdapter();
+  assert.equal(result.status, 0);
+  assert.deepEqual(parseReadiness(result), {
+    status: "ready",
+    stage: "ready",
+    claudeVersion: "2.1.207",
+    authenticated: true,
+    missingCapabilities: [],
+    nativeError: null,
+    nextSteps: [],
+  });
+  assert.deepEqual(calls, probeArguments);
+  assert.ok(invocations.every(({ cwd }) => cwd === resolve(repoRoot)));
+  assert.ok(invocations.every(({ sentinel }) => sentinel === "inherited"));
+});
+
+test("adapter input validation exits 2 before invoking Claude", () => {
+  const invalidArguments = [
+    [],
+    ["run", "--cwd", repoRoot],
+    ["check", "--cwd", "relative/path"],
+    ["check", "--cwd", join(repoRoot, "does-not-exist")],
+    ["check", "--cwd", adapterPath],
+    ["check", "--cwd", repoRoot, "--cwd", repoRoot],
+    ["check", "--cwd", repoRoot, "extra"],
+  ];
+  for (const args of invalidArguments) {
+    const { result, calls } = runAdapter({ args });
+    assert.equal(result.status, 2);
+    assert.equal(result.stdout, "");
+    assert.match(result.stderr, /^claude-adapter: /);
+    assert.deepEqual(calls, []);
+  }
+});
+
+test("check uses the process cwd when --cwd is omitted", () => {
+  const { result, calls } = runAdapter({ args: ["check"] });
+  assert.equal(result.status, 0);
+  assert.equal(parseReadiness(result).status, "ready");
+  assert.deepEqual(calls, probeArguments);
+});
+
+test("missing Claude is diagnosed without running later probes", () => {
+  const { result, calls } = runAdapter({ pathMode: "missing" });
+  assert.equal(result.status, 1);
+  assert.deepEqual(parseReadiness(result), {
+    status: "missing",
+    stage: "claude-binary",
+    claudeVersion: null,
+    authenticated: null,
+    missingCapabilities: [],
+    nativeError: null,
+    nextSteps: ["Install Claude Code: https://code.claude.com/docs/en/setup"],
+  });
+  assert.deepEqual(calls, []);
+});
+
+test("old Node wins before Claude resolution", () => {
+  const directory = mkdtempSync(join(tmpdir(), "invoke-claude-node-"));
+  const preload = join(directory, "old-node.mjs");
+  writeFileSync(
+    preload,
+    'Object.defineProperty(process.versions, "node", { value: "24.10.9" });\n',
+  );
+  try {
+    const { result, calls } = runAdapter({ nodeArgs: ["--import", preload] });
+    assert.equal(result.status, 1);
+    assert.deepEqual(parseReadiness(result), {
+      status: "unsupported",
+      stage: "node-runtime",
+      claudeVersion: null,
+      authenticated: null,
+      missingCapabilities: [],
+      nativeError: null,
+      nextSteps: ["Use Node.js 24.11.0 or newer."],
+    });
+    assert.deepEqual(calls, []);
+  } finally {
+    rmSync(directory, { force: true, recursive: true });
+  }
+});
+
+test("old Claude and malformed version stop at the version stage", () => {
+  const oldResponses = defaultResponses();
+  oldResponses[JSON.stringify(["--version"])].stdout = "2.1.99 (Claude Code)\n";
+  const old = runAdapter({ responses: oldResponses });
+  assert.equal(old.result.status, 1);
+  assert.deepEqual(parseReadiness(old.result), {
+    status: "unsupported",
+    stage: "claude-version",
+    claudeVersion: "2.1.99",
+    authenticated: null,
+    missingCapabilities: [],
+    nativeError: null,
+    nextSteps: ["Upgrade Claude Code to 2.1.207 or newer: claude update"],
+  });
+  assert.deepEqual(old.calls, [["--version"]]);
+
+  const malformedResponses = defaultResponses();
+  malformedResponses[JSON.stringify(["--version"])].stdout = "unknown version\n";
+  const malformed = runAdapter({ responses: malformedResponses });
+  assert.equal(malformed.result.status, 1);
+  assert.deepEqual(parseReadiness(malformed.result), {
+    status: "unusable",
+    stage: "claude-version",
+    claudeVersion: null,
+    authenticated: null,
+    missingCapabilities: [],
+    nativeError: "unknown version",
+    nextSteps: ["Run claude --version and repair the reported Claude Code error."],
+  });
+  assert.deepEqual(malformed.calls, [["--version"]]);
+});
+
+test("capability diagnosis aggregates every missing predicate in stable order", () => {
+  const responses = defaultResponses();
+  responses[JSON.stringify(["--help"])].stdout = [
+    "Usage: claude [options] [command] [prompt]",
+    "Use --print, --bg, and --allowed-tools when those options are available.",
+  ].join("\n");
+  responses[JSON.stringify(["agents", "--help"])].stdout =
+    "Usage: claude agents [options]\n";
+  responses[JSON.stringify(["auth", "status", "--help"])].stdout =
+    "Usage: claude auth status [options]\n";
+  responses[JSON.stringify(["logs", "--help"])].stdout = "Usage: claude logs\n";
+  responses[JSON.stringify(["attach", "--help"])].stdout = "Usage: claude attach\n";
+  responses[JSON.stringify(["stop", "--help"])].stdout = "Usage: claude stop\n";
+
+  const { result, calls } = runAdapter({ responses });
+  assert.equal(result.status, 1);
+  assert.deepEqual(parseReadiness(result), {
+    status: "unsupported",
+    stage: "capabilities",
+    claudeVersion: "2.1.207",
+    authenticated: null,
+    missingCapabilities: [
+      "--print",
+      "--input-format text",
+      "--output-format json",
+      "--resume",
+      "--session-id",
+      "--bg",
+      "--permission-mode",
+      "--allowed-tools",
+      "--disallowed-tools",
+      "agents --json --all --cwd",
+      "auth status --json",
+      "logs",
+      "attach",
+      "stop",
+    ],
+    nativeError: null,
+    nextSteps: ["Upgrade Claude Code and rerun readiness: claude update"],
+  });
+  assert.deepEqual(calls, probeArguments.slice(0, 7));
+});
+
+test("compound capability predicates reject isolated near misses", () => {
+  const cases = [
+    {
+      label: "--input-format text",
+      mutate(responses) {
+        responses[JSON.stringify(["--help"])].stdout = responses[
+          JSON.stringify(["--help"])
+        ].stdout
+          .replace('"text" (default), or "stream-json"', '"stream-json"')
+          .replace('(choices: "text", "stream-json")', '(choices: "stream-json")');
+      },
+    },
+    {
+      label: "--output-format json",
+      mutate(responses) {
+        responses[JSON.stringify(["--help"])].stdout = responses[
+          JSON.stringify(["--help"])
+        ].stdout.replace(
+          '"text", "json", or "stream-json"',
+          '"text" or "stream-json"',
+        );
+      },
+    },
+    {
+      label: "agents --json --all --cwd",
+      mutate(responses) {
+        responses[JSON.stringify(["agents", "--help"])].stdout =
+          "Usage: claude agents [options]\n--json-lines\n--all\n--cwd <path>\n";
+      },
+    },
+    {
+      label: "agents --json --all --cwd",
+      mutate(responses) {
+        responses[JSON.stringify(["agents", "--help"])].stdout =
+          "Usage: claude agents [options]\n--json\n--all-active\n--cwd <path>\n";
+      },
+    },
+    {
+      label: "agents --json --all --cwd",
+      mutate(responses) {
+        responses[JSON.stringify(["agents", "--help"])].stdout =
+          "Usage: claude agents [options]\n--json\n--all\n--cwd-root <path>\n";
+      },
+    },
+    {
+      label: "auth status --json",
+      mutate(responses) {
+        responses[JSON.stringify(["auth", "status", "--help"])].stdout =
+          "Usage: claude auth status [options]\n--json-lines\n";
+      },
+    },
+  ];
+
+  for (const { label, mutate } of cases) {
+    const responses = defaultResponses();
+    mutate(responses);
+    const { result, calls } = runAdapter({ responses });
+    const record = parseReadiness(result);
+    assert.equal(result.status, 1);
+    assert.equal(record.status, "unsupported");
+    assert.deepEqual(record.missingCapabilities, [label]);
+    assert.deepEqual(calls, probeArguments.slice(0, 7));
+  }
+});
+
+test("the first unusable help probe wins the capabilities stage", () => {
+  const responses = defaultResponses();
+  responses[JSON.stringify(["--help"])].stdout = "--print\n";
+  responses[JSON.stringify(["agents", "--help"])] = { status: 0, stdout: "" };
+  const { result, calls } = runAdapter({ responses });
+  assert.equal(result.status, 1);
+  assert.deepEqual(parseReadiness(result), {
+    status: "unusable",
+    stage: "capabilities",
+    claudeVersion: "2.1.207",
+    authenticated: null,
+    missingCapabilities: [],
+    nativeError: "claude agents --help returned no usable output",
+    nextSteps: [
+      "Run claude agents --help and repair the reported Claude Code error.",
+    ],
+  });
+  assert.deepEqual(calls, probeArguments.slice(0, 3));
+});
+
+test("authentication distinguishes logged out from unusable native output", () => {
+  for (const status of [0, 1]) {
+    const loggedOutResponses = defaultResponses();
+    loggedOutResponses[JSON.stringify(["auth", "status", "--json"])] = {
+      status,
+      stdout: '{"loggedIn":false,"authMethod":"none"}\n',
+    };
+    const loggedOut = runAdapter({ responses: loggedOutResponses });
+    assert.equal(loggedOut.result.status, 1);
+    assert.deepEqual(parseReadiness(loggedOut.result), {
+      status: "unauthenticated",
+      stage: "authentication-state",
+      claudeVersion: "2.1.207",
+      authenticated: false,
+      missingCapabilities: [],
+      nativeError: null,
+      nextSteps: ["claude auth login"],
+    });
+    assert.deepEqual(loggedOut.calls, probeArguments);
+  }
+
+  const malformedResponses = defaultResponses();
+  malformedResponses[JSON.stringify(["auth", "status", "--json"])] = {
+    status: 0,
+    stdout: "{not-json\n",
+  };
+  const malformed = runAdapter({ responses: malformedResponses });
+  assert.equal(malformed.result.status, 1);
+  assert.deepEqual(parseReadiness(malformed.result), {
+    status: "unusable",
+    stage: "authentication-command",
+    claudeVersion: "2.1.207",
+    authenticated: null,
+    missingCapabilities: [],
+    nativeError: "{not-json",
+    nextSteps: [
+      "Run claude auth status --json and repair the reported Claude Code error.",
+    ],
+  });
+});
+
+test("successful-looking auth on a failing command is unusable", () => {
+  const responses = defaultResponses();
+  responses[JSON.stringify(["auth", "status", "--json"])] = {
+    status: 1,
+    stdout: '{"loggedIn":true}\n',
+    stderr: "native auth command failed\n",
+  };
+  const { result } = runAdapter({ responses });
+  assert.equal(result.status, 1);
+  assert.deepEqual(parseReadiness(result), {
+    status: "unusable",
+    stage: "authentication-command",
+    claudeVersion: "2.1.207",
+    authenticated: null,
+    missingCapabilities: [],
+    nativeError: "native auth command failed",
+    nextSteps: [
+      "Run claude auth status --json and repair the reported Claude Code error.",
+    ],
+  });
+});
+
+test("native command failures preserve stderr and exact repair guidance", () => {
+  const versionResponses = defaultResponses();
+  versionResponses[JSON.stringify(["--version"])] = {
+    status: 1,
+    stdout: "version stdout\n",
+    stderr: "version stderr\n",
+  };
+  const version = runAdapter({ responses: versionResponses });
+  assert.equal(version.result.status, 1);
+  assert.equal(parseReadiness(version.result).nativeError, "version stderr");
+  assert.deepEqual(parseReadiness(version.result).nextSteps, [
+    "Run claude --version and repair the reported Claude Code error.",
+  ]);
+  assert.deepEqual(version.calls, [["--version"]]);
+
+  const helpResponses = defaultResponses();
+  helpResponses[JSON.stringify(["--help"])] = {
+    status: 1,
+    stdout: "help stdout\n",
+    stderr: "help stderr\n",
+  };
+  const help = runAdapter({ responses: helpResponses });
+  assert.equal(help.result.status, 1);
+  assert.deepEqual(parseReadiness(help.result), {
+    status: "unusable",
+    stage: "capabilities",
+    claudeVersion: "2.1.207",
+    authenticated: null,
+    missingCapabilities: [],
+    nativeError: "help stderr",
+    nextSteps: ["Run claude --help and repair the reported Claude Code error."],
+  });
+  assert.deepEqual(help.calls, probeArguments.slice(0, 2));
+
+  const authResponses = defaultResponses();
+  authResponses[JSON.stringify(["auth", "status", "--json"])] = {
+    status: 0,
+    stdout: '{"authMethod":"oauth"}\n',
+  };
+  const auth = runAdapter({ responses: authResponses });
+  assert.equal(auth.result.status, 1);
+  assert.deepEqual(parseReadiness(auth.result), {
+    status: "unusable",
+    stage: "authentication-command",
+    claudeVersion: "2.1.207",
+    authenticated: null,
+    missingCapabilities: [],
+    nativeError: '{"authMethod":"oauth"}',
+    nextSteps: [
+      "Run claude auth status --json and repair the reported Claude Code error.",
+    ],
+  });
+});
+
+test("spawn errors distinguish missing, unusable, and timed-out Claude", () => {
+  const nonExecutable = runAdapter({ pathMode: "non-executable" });
+  const nonExecutableRecord = parseReadiness(nonExecutable.result);
+  assert.equal(nonExecutable.result.status, 1);
+  assert.equal(nonExecutableRecord.status, "unusable");
+  assert.equal(nonExecutableRecord.stage, "claude-version");
+  assert.match(nonExecutableRecord.nativeError, /EACCES|permission denied/i);
+  assert.deepEqual(nonExecutableRecord.nextSteps, [
+    "Run claude --version and repair the reported Claude Code error.",
+  ]);
+  assert.deepEqual(nonExecutable.calls, []);
+
+  const responses = defaultResponses();
+  responses[JSON.stringify(["--version"])] = { status: 0, hang: true };
+  const timedOut = runAdapter({ responses });
+  const timedOutRecord = parseReadiness(timedOut.result);
+  assert.equal(timedOut.result.status, 1);
+  assert.equal(timedOutRecord.status, "unusable");
+  assert.equal(timedOutRecord.stage, "claude-version");
+  assert.match(timedOutRecord.nativeError, /ETIMEDOUT/i);
+  assert.deepEqual(timedOut.calls, [["--version"]]);
+});
+
+test("fresh foreground transports one exact task without shell evaluation", () => {
+  const directory = mkdtempSync(join(tmpdir(), "invoke-claude-task-"));
+  const marker = join(directory, "shell-evaluated");
+  const task = `  inspect “Unicode”\nquotes ' \" and backtick \`\n$(touch ${marker})\n--print\n  `;
+  const expectedArguments = [...ownedForegroundArguments, "--", task];
+  const nativeJson =
+    '{"type":"result","result":"ok","session_id":"session-1","usage":{"input_tokens":3}}\n';
+  const responses = {
+    [JSON.stringify(expectedArguments)]: { status: 0, stdout: nativeJson },
+  };
+
+  try {
+    const { result, calls, invocations } = runAdapter({
+      args: ["run", "--cwd", repoRoot],
+      input: task,
+      responses,
+    });
+    assert.equal(result.status, 0);
+    assert.equal(result.stdout, nativeJson);
+    assert.equal(result.stderr, "");
+    assert.deepEqual(calls, [expectedArguments]);
+    assert.equal(invocations[0].cwd, resolve(repoRoot));
+    assert.equal(invocations[0].sentinel, "inherited");
+    assert.equal(invocations[0].stdin, "");
+    assert.equal(existsSync(marker), false);
+
+    const optionTask = "--resume is task text, not a native option";
+    const optionArguments = [...ownedForegroundArguments, "--", optionTask];
+    const optionLooking = runAdapter({
+      args: ["run", "--cwd", repoRoot],
+      input: optionTask,
+      responses: {
+        [JSON.stringify(optionArguments)]: { status: 0, stdout: "ok\n" },
+      },
+    });
+    assert.equal(optionLooking.result.status, 0);
+    assert.deepEqual(optionLooking.calls, [optionArguments]);
+  } finally {
+    rmSync(directory, { force: true, recursive: true });
+  }
+});
+
+test("foreground grammar and task validation fail before Claude starts", () => {
+  const invalid = [
+    { args: ["run"], input: "task" },
+    { args: ["run", "--cwd"], input: "task" },
+    { args: ["run", "--cwd", "relative"], input: "task" },
+    { args: ["run", "--cwd", join(repoRoot, "missing")], input: "task" },
+    { args: ["run", "--cwd", adapterPath], input: "task" },
+    { args: ["run", "--cwd", repoRoot, "--cwd", repoRoot], input: "task" },
+    { args: ["run", "--cwd", repoRoot, "--unknown"], input: "task" },
+    { args: ["run", "--cwd", repoRoot, "--ephemeral", "--ephemeral"], input: "task" },
+    { args: ["run", "--cwd", repoRoot, "--background", "--background"], input: "task" },
+    { args: ["run", "--cwd", repoRoot, "--resume", "one", "--resume", "two"], input: "task" },
+    { args: ["run", "--cwd", repoRoot, "--session-id", "one", "--session-id", "two"], input: "task" },
+    { args: ["run", "--cwd", repoRoot, "--resume"], input: "task" },
+    { args: ["run", "--cwd", repoRoot, "--session-id"], input: "task" },
+    { args: ["run", "--cwd", repoRoot, "--"], input: "task" },
+    { args: ["run", "--cwd", repoRoot, "--", "--model", "opus", "--"], input: "task" },
+    { args: ["run", "--cwd", repoRoot], input: "" },
+    { args: ["run", "--cwd", repoRoot], input: " \n\t" },
+    { args: ["run", "--cwd", repoRoot], input: "bad\0task" },
+  ];
+
+  for (const item of invalid) {
+    const { result, calls } = runAdapter(item);
+    assert.equal(result.status, 2, JSON.stringify(item.args));
+    assert.equal(result.stdout, "");
+    assert.match(result.stderr, /^claude-adapter: /);
+    assert.deepEqual(calls, []);
+  }
+
+  const unknown = runAdapter({ args: ["status"], input: "task" });
+  assert.equal(unknown.result.status, 2);
+  assert.equal(unknown.result.stderr, "claude-adapter: unknown command: status\n");
+  assert.deepEqual(unknown.calls, []);
+});
+
+test("future adapter options name their owning story", () => {
+  const futureOptions = [
+    {
+      args: ["--background"],
+      stderr: "claude-adapter: --background is not available until Story 1.5\n",
+    },
+    {
+      args: ["--resume", "session"],
+      stderr: "claude-adapter: --resume is not available until Story 1.4\n",
+    },
+    {
+      args: ["--session-id", "uuid"],
+      stderr: "claude-adapter: --session-id is not available until Story 1.4\n",
+    },
+  ];
+
+  for (const future of futureOptions) {
+    const { result, calls } = runAdapter({
+      args: ["run", "--cwd", repoRoot, ...future.args],
+      input: "task",
+    });
+    assert.equal(result.status, 2);
+    assert.equal(result.stderr, future.stderr);
+    assert.deepEqual(calls, []);
+  }
+});
+
+test("invalid future-option combinations are reported before spawn", () => {
+  const combinations = [
+    {
+      args: ["--resume", "session", "--session-id", "uuid"],
+      expected: ["--resume", "--session-id"],
+    },
+    {
+      args: ["--ephemeral", "--background"],
+      expected: ["--ephemeral", "--background"],
+    },
+    {
+      args: ["--ephemeral", "--resume", "session"],
+      expected: ["--ephemeral", "--resume"],
+    },
+  ];
+
+  for (const combination of combinations) {
+    const { result, calls } = runAdapter({
+      args: ["run", "--cwd", repoRoot, ...combination.args],
+      input: "task",
+    });
+    assert.equal(result.status, 2);
+    for (const option of combination.expected) assert.match(result.stderr, new RegExp(option));
+    assert.deepEqual(calls, []);
+  }
+});
+
+test("foreground pass-through and ephemeral mapping preserve exact native argv", () => {
+  const task = "implement exactly this";
+  const nativeOptions = [
+    "--model",
+    "opus",
+    "--effort=high",
+    "--max-budget-usd",
+    "2",
+    "--tools",
+    "Read",
+    "--permission-mode",
+    "bypassPermissions",
+    "--json-schema",
+    '{"type":"object"}',
+    "--settings=project.json",
+    "--settings=--print",
+    "--dangerously-skip-permissions",
+  ];
+  const expectedArguments = [
+    ...ownedForegroundArguments,
+    "--no-session-persistence",
+    ...nativeOptions,
+    "--",
+    task,
+  ];
+  const responses = {
+    [JSON.stringify(expectedArguments)]: { status: 0, stdout: "native\n" },
+  };
+  const { result, calls } = runAdapter({
+    args: ["run", "--cwd", repoRoot, "--ephemeral", "--", ...nativeOptions],
+    input: task,
+    responses,
+  });
+  assert.equal(result.status, 0);
+  assert.equal(result.stdout, "native\n");
+  assert.deepEqual(calls, [expectedArguments]);
+  assert.equal(calls[0].filter((value) => value === "--no-session-persistence").length, 1);
+});
+
+test("every reserved native option and long equals form fails closed", () => {
+  const conflicts = [
+    ...reservedNativeOptions,
+    "-rSESSION",
+    "-r=SESSION",
+    ...reservedNativeOptions
+      .filter((option) => option.startsWith("--"))
+      .map((option) => `${option}=reserved`),
+  ];
+  for (const conflict of conflicts) {
+    const { result, calls } = runAdapter({
+      args: ["run", "--cwd", repoRoot, "--", conflict],
+      input: "task",
+    });
+    assert.equal(result.status, 2, conflict);
+    assert.equal(result.stdout, "");
+    assert.match(result.stderr, new RegExp(conflict.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+    assert.deepEqual(calls, []);
+  }
+});
+
+test("foreground preserves native failure, large output, and truncation payloads", () => {
+  const task = "task";
+  const expectedArguments = [...ownedForegroundArguments, "--", task];
+
+  const failed = runAdapter({
+    args: ["run", "--cwd", repoRoot],
+    input: task,
+    responses: {
+      [JSON.stringify(expectedArguments)]: {
+        status: 42,
+        stdout: "partial native stdout\n",
+        stderr: "native stderr\n",
+      },
+    },
+  });
+  assert.equal(failed.result.status, 42);
+  assert.equal(failed.result.stdout, "partial native stdout\n");
+  assert.equal(failed.result.stderr, "native stderr\n");
+
+  const large = runAdapter({
+    args: ["run", "--cwd", repoRoot],
+    input: task,
+    responses: {
+      [JSON.stringify(expectedArguments)]: { status: 0, stdoutBytes: 1_100_000 },
+    },
+  });
+  assert.equal(large.result.status, 0);
+  assert.equal(large.result.stdout.length, 1_100_000);
+  assert.match(large.result.stdout, /^x+$/);
+
+  const marker = '{"result":"PARTIAL_OUTPUT","session_id":"session-2"}\n';
+  const marked = runAdapter({
+    args: ["run", "--cwd", repoRoot],
+    input: task,
+    responses: {
+      [JSON.stringify(expectedArguments)]: { status: 0, stdout: marker },
+    },
+  });
+  assert.equal(marked.result.stdout, marker);
+
+  const skill = readFileSync(join(pluginRoot, "skills", "invoke-claude", "SKILL.md"), "utf8");
+  assert.match(skill, /explicit truncation signal/);
+  assert.match(skill, /separate `PARTIAL OUTPUT` label outside the unchanged payload/);
+  assert.match(skill, /Without an explicit signal, make no truncation claim/);
+});
+
+test("foreground spawn and signal failures remain actionable", () => {
+  for (const pathMode of ["missing", "non-executable"]) {
+    const { result, calls } = runAdapter({
+      args: ["run", "--cwd", repoRoot],
+      input: "task",
+      pathMode,
+    });
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, "");
+    assert.match(result.stderr, /^claude-adapter: unable to start claude:/);
+    assert.match(
+      result.stderr,
+      pathMode === "missing" ? /ENOENT/ : /EACCES|permission denied/i,
+    );
+    assert.deepEqual(calls, []);
+  }
+
+  const task = "task";
+  const expectedArguments = [...ownedForegroundArguments, "--", task];
+  const signaled = runAdapter({
+    args: ["run", "--cwd", repoRoot],
+    input: task,
+    responses: {
+      [JSON.stringify(expectedArguments)]: { status: 0, signal: "SIGTERM" },
+    },
+  });
+  assert.equal(signaled.result.status, 1);
+  assert.match(signaled.result.stderr, /terminated by signal SIGTERM/);
+  assert.deepEqual(signaled.calls, [expectedArguments]);
+});
