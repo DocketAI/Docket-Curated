@@ -2,7 +2,7 @@
 
 `claude-code` is a Codex Plugin that will let Codex invoke and communicate with the user's existing Claude Code CLI and native sessions. It does not install, configure, authenticate, bundle, or replace Claude Code.
 
-The Plugin currently provides marketplace packaging, skill discovery, readiness diagnostics, and fresh foreground Claude execution. Reviews, resume, background lifecycle, and multi-agent workflows are implemented by later stories.
+The Plugin currently provides marketplace packaging, skill discovery, readiness diagnostics, fresh foreground Claude execution, and session resume and handoff. Reviews, background lifecycle, and multi-agent workflows are implemented by later stories.
 
 ## Requirements
 
@@ -49,21 +49,21 @@ node <absolute-adapter-path> check --cwd <absolute-repository-path>
 
 Only `ready` exits `0`; valid diagnostic negatives exit `1`, and malformed adapter input exits `2`. Guidance in `nextSteps` is informational. The Plugin never executes installation, upgrade, login, configuration, or provider changes.
 
-## Run a fresh foreground task
+## Run a fresh or resumed foreground task
 
 After readiness reports `ready`, launch:
 
 ```text
-node <absolute-adapter-path> run --cwd <absolute-repository-path> [--ephemeral] [-- <native-options...>]
+node <absolute-adapter-path> run --cwd <absolute-repository-path> [--resume <id> | --session-id <uuid>] [--ephemeral] [-- <native-options...>]
 ```
 
 Send the complete delegated task through the host process API's stdin/input channel and close EOF. Do not interpolate the task into a shell command. The adapter passes it to Claude as one positional argument, enforces print mode with text input and JSON output, and closes native stdin.
 
-Use `--ephemeral` to add native `--no-session-persistence`. Additional non-conflicting Claude options follow the adapter `--` delimiter unchanged. The Plugin never adds permission bypass; an explicitly supplied native bypass remains subject to host and Claude controls.
+Use `--resume <id>` to continue an exact prior session by its native identifier. Use `--session-id <uuid>` to start a fresh session with a chosen identifier. These options are mutually exclusive; `--ephemeral` cannot be combined with `--resume`. Use `--ephemeral` to add native `--no-session-persistence`. Additional non-conflicting Claude options follow the adapter `--` delimiter unchanged. The Plugin never adds permission bypass; an explicitly supplied native bypass remains subject to host and Claude controls.
 
-Native stdout, stderr, and numeric exit status pass through without a Plugin result envelope. The adapter does not parse or infer truncation from Claude JSON.
+Native stdout, stderr, and numeric exit status pass through without a Plugin result envelope. The adapter does not parse or infer truncation from Claude JSON. When the result exits `0` and the native JSON carries a `session_id` field, present that exact identifier and the directly usable `claude --resume <session_id>` command for handoff or follow-up.
 
-Resume, handoff, background lifecycle, consultation, review, write delegation, and concurrency remain unavailable at this story boundary.
+Background lifecycle, consultation, review, write delegation, and concurrency remain unavailable at this story boundary.
 
 ## Test
 

@@ -70,7 +70,7 @@ const failCombination = (left, right) => {
 const parseRunArguments = (args) => {
   if (args.length < 2 || args[0] !== "--cwd" || !args[1]) {
     failInput(
-      "expected run --cwd <absolute-path> [--ephemeral] [-- <native-options...>]",
+      "expected run --cwd <absolute-path> [--resume <id> | --session-id <uuid>] [--ephemeral] [-- <native-options...>]",
     );
     return null;
   }
@@ -149,10 +149,6 @@ const parseRunArguments = (args) => {
     failInput("--background is not available until Story 1.5");
     return null;
   }
-  if (resume !== null || sessionId !== null) {
-    failInput(`${resume !== null ? "--resume" : "--session-id"} is not available until Story 1.4`);
-    return null;
-  }
 
   for (const option of nativeOptions) {
     const name = option.startsWith("--") ? option.split("=", 1)[0] : option;
@@ -162,7 +158,7 @@ const parseRunArguments = (args) => {
     }
   }
 
-  return { cwd, ephemeral, nativeOptions };
+  return { cwd, ephemeral, resume, sessionId, nativeOptions };
 };
 
 const parseVersion = (value) => {
@@ -423,7 +419,7 @@ const runCheck = (cwd) => {
   );
 };
 
-const runForeground = ({ cwd, ephemeral, nativeOptions }) => {
+const runForeground = ({ cwd, ephemeral, resume, sessionId, nativeOptions }) => {
   let task;
   try {
     task = readFileSync(0, "utf8");
@@ -440,12 +436,19 @@ const runForeground = ({ cwd, ephemeral, nativeOptions }) => {
     return;
   }
 
+  const identityFlag = resume !== null
+    ? ["--resume", resume]
+    : sessionId !== null
+      ? ["--session-id", sessionId]
+      : [];
+
   const nativeArguments = [
     "-p",
     "--input-format",
     "text",
     "--output-format",
     "json",
+    ...identityFlag,
     ...(ephemeral ? ["--no-session-persistence"] : []),
     ...nativeOptions,
     "--",

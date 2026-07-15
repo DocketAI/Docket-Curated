@@ -315,7 +315,7 @@ test("package and discovery contract is exact", () => {
   assert.match(readme, /\$claude-code:invoke-claude/);
   assert.match(readme, /check --cwd <absolute-repository-path>/);
   assert.match(readme, /ready.*missing.*unsupported.*unauthenticated.*unusable/s);
-  assert.match(readme, /run --cwd <absolute-repository-path> \[--ephemeral\]/);
+  assert.match(readme, /run --cwd <absolute-repository-path> \[--resume <id> \| --session-id <uuid>\] \[--ephemeral\]/);
   assert.match(readme, /stdin\/input channel and close EOF/);
   assert.match(readme, /Do not interpolate the task into a shell command/);
   assert.match(readme, /--ephemeral.*--no-session-persistence/);
@@ -366,21 +366,23 @@ test("discovery content remains approved and policy-neutral", () => {
       "",
       "The readiness command only inspects the active Node runtime and the existing Claude CLI's version, help, and authentication status. It does not install, upgrade, configure, authenticate, list sessions, or start a Claude task.",
       "",
-      "## Fresh foreground run",
+      "## Fresh or resumed foreground run",
       "",
       "After readiness reports `ready`, launch the absolute adapter command without embedding the delegated task in the shell command:",
       "",
       "```text",
-      "node <absolute-adapter-path> run --cwd <absolute-repository-path> [--ephemeral] [-- <native-options...>]",
+      "node <absolute-adapter-path> run --cwd <absolute-repository-path> [--resume <id> | --session-id <uuid>] [--ephemeral] [-- <native-options...>]",
       "```",
       "",
       "Write the exact task through the host process API's stdin/input channel, then close EOF. Do not use `echo`, `printf`, command substitution, or an interpolating heredoc. The adapter consumes helper stdin once and gives native Claude EOF.",
       "",
-      "The adapter enforces foreground print mode with text input and JSON output. `--ephemeral` disables native session persistence. Tokens after the adapter `--` delimiter pass to Claude unchanged when they do not conflict with Plugin-owned execution, identity, persistence, or output controls. Permission bypass is never added; an explicit caller-supplied native bypass remains subject to Codex and Claude authority boundaries.",
+      "The adapter enforces foreground print mode with text input and JSON output. Use `--resume <id>` to continue an exact prior session; use `--session-id <uuid>` to start a fresh session with a chosen identifier. These options are mutually exclusive. `--ephemeral` disables native session persistence and cannot be combined with `--resume`. Tokens after the adapter `--` delimiter pass to Claude unchanged when they do not conflict with Plugin-owned execution, identity, persistence, or output controls. Permission bypass is never added; an explicit caller-supplied native bypass remains subject to Codex and Claude authority boundaries.",
       "",
       "Return native stdout, stderr, and exit status without a Plugin result envelope or substitute answer. Only when Claude, the shell, or the Codex host supplies an explicit truncation signal, add a separate `PARTIAL OUTPUT` label outside the unchanged payload and retain the exact Session Identifier or resume reference. Without an explicit signal, make no truncation claim.",
       "",
-      "Resume, handoff, background lifecycle, consultation, review, write delegation, and concurrency recipes are added by later Plugin stories.",
+      "When the result exits `0` and the native JSON carries a `session_id` field, present that exact identifier and the directly usable `claude --resume <session_id>` command for handoff or follow-up.",
+      "",
+      "Background lifecycle, consultation, review, write delegation, and concurrency recipes are added by later Plugin stories.",
       "",
     ].join("\n"),
   );
@@ -853,14 +855,6 @@ test("future adapter options name their owning story", () => {
       args: ["--background"],
       stderr: "claude-adapter: --background is not available until Story 1.5\n",
     },
-    {
-      args: ["--resume", "session"],
-      stderr: "claude-adapter: --resume is not available until Story 1.4\n",
-    },
-    {
-      args: ["--session-id", "uuid"],
-      stderr: "claude-adapter: --session-id is not available until Story 1.4\n",
-    },
   ];
 
   for (const future of futureOptions) {
@@ -1036,4 +1030,147 @@ test("foreground spawn and signal failures remain actionable", () => {
   assert.equal(signaled.result.status, 1);
   assert.match(signaled.result.stderr, /terminated by signal SIGTERM/);
   assert.deepEqual(signaled.calls, [expectedArguments]);
+});
+
+test("resume and session-id transport exact identity argv", () => {
+  const task = "implement this feature";
+
+  const resumeArguments = [...ownedForegroundArguments, "--resume", "session-abc", "--", task];
+  const { result: resumeResult, calls: resumeCalls } = runAdapter({
+    args: ["run", "--cwd", repoRoot, "--resume", "session-abc"],
+    input: task,
+    responses: {
+      [JSON.stringify(resumeArguments)]: { status: 0, stdout: '{"session_id":"session-abc"}\n' },
+    },
+  });
+  assert.equal(resumeResult.status, 0);
+  assert.deepEqual(resumeCalls, [resumeArguments]);
+
+  const sessionIdArguments = [...ownedForegroundArguments, "--session-id", "uuid-123", "--", task];
+  const { result: sessionIdResult, calls: sessionIdCalls } = runAdapter({
+    args: ["run", "--cwd", repoRoot, "--session-id", "uuid-123"],
+    input: task,
+    responses: {
+      [JSON.stringify(sessionIdArguments)]: { status: 0, stdout: '{"session_id":"uuid-123"}\n' },
+    },
+  });
+  assert.equal(sessionIdResult.status, 0);
+  assert.deepEqual(sessionIdCalls, [sessionIdArguments]);
+
+  // --session-id + --ephemeral is permitted; identity comes before --no-session-persistence
+  const sessionEphemeralArguments = [
+    ...ownedForegroundArguments,
+    "--session-id", "uuid-456",
+    "--no-session-persistence",
+    "--",
+    task,
+  ];
+  const { result: seResult, calls: seCalls } = runAdapter({
+    args: ["run", "--cwd", repoRoot, "--session-id", "uuid-456", "--ephemeral"],
+    input: task,
+    responses: {
+      [JSON.stringify(sessionEphemeralArguments)]: { status: 0, stdout: "ok\n" },
+    },
+  });
+  assert.equal(seResult.status, 0);
+  assert.deepEqual(seCalls, [sessionEphemeralArguments]);
+
+  // identity flag must precede caller-supplied native options after the delimiter
+  const resumeWithNative = [
+    ...ownedForegroundArguments,
+    "--resume", "session-abc",
+    "--model", "opus",
+    "--",
+    task,
+  ];
+  const { result: rnResult, calls: rnCalls } = runAdapter({
+    args: ["run", "--cwd", repoRoot, "--resume", "session-abc", "--", "--model", "opus"],
+    input: task,
+    responses: {
+      [JSON.stringify(resumeWithNative)]: { status: 0, stdout: "ok\n" },
+    },
+  });
+  assert.equal(rnResult.status, 0);
+  assert.deepEqual(rnCalls, [resumeWithNative]);
+  assert.ok(
+    rnCalls[0].indexOf("--resume") < rnCalls[0].indexOf("--model"),
+    "identity flag must appear before native pass-through options",
+  );
+
+  const sessionIdWithNative = [
+    ...ownedForegroundArguments,
+    "--session-id", "uuid-123",
+    "--model", "opus",
+    "--",
+    task,
+  ];
+  const { result: snResult, calls: snCalls } = runAdapter({
+    args: ["run", "--cwd", repoRoot, "--session-id", "uuid-123", "--", "--model", "opus"],
+    input: task,
+    responses: {
+      [JSON.stringify(sessionIdWithNative)]: { status: 0, stdout: "ok\n" },
+    },
+  });
+  assert.equal(snResult.status, 0);
+  assert.deepEqual(snCalls, [sessionIdWithNative]);
+});
+
+test("two-session isolation carries only the supplied identity per run", () => {
+  const task = "task";
+  const args1 = [...ownedForegroundArguments, "--resume", "S1", "--", task];
+  const args2 = [...ownedForegroundArguments, "--resume", "S2", "--", task];
+
+  const run1 = runAdapter({
+    args: ["run", "--cwd", repoRoot, "--resume", "S1"],
+    input: task,
+    responses: { [JSON.stringify(args1)]: { status: 0, stdout: '{"session_id":"S1"}\n' } },
+  });
+  assert.equal(run1.result.status, 0);
+  assert.deepEqual(run1.calls, [args1]);
+
+  const run2 = runAdapter({
+    args: ["run", "--cwd", repoRoot, "--resume", "S2"],
+    input: task,
+    responses: { [JSON.stringify(args2)]: { status: 0, stdout: '{"session_id":"S2"}\n' } },
+  });
+  assert.equal(run2.result.status, 0);
+  assert.deepEqual(run2.calls, [args2]);
+
+  assert.ok(!run1.calls[0].includes("S2"), "run1 argv must not carry S2");
+  assert.ok(!run2.calls[0].includes("S1"), "run2 argv must not carry S1");
+});
+
+test("unknown resume id preserves native failure without substitution", () => {
+  const task = "task";
+  const args = [...ownedForegroundArguments, "--resume", "BAD-ID", "--", task];
+  const { result, calls } = runAdapter({
+    args: ["run", "--cwd", repoRoot, "--resume", "BAD-ID"],
+    input: task,
+    responses: {
+      [JSON.stringify(args)]: { status: 1, stderr: "session not found\n", stdout: "" },
+    },
+  });
+  assert.equal(result.status, 1);
+  assert.equal(result.stderr, "session not found\n");
+  assert.deepEqual(calls, [args]);
+});
+
+test("exit-0 native JSON with session_id passes through for handoff rendering", () => {
+  const task = "task";
+  const nativeJson = '{"type":"result","result":"done","session_id":"session-xyz","usage":{}}\n';
+  const expectedArguments = [...ownedForegroundArguments, "--resume", "session-xyz", "--", task];
+  const { result, calls } = runAdapter({
+    args: ["run", "--cwd", repoRoot, "--resume", "session-xyz"],
+    input: task,
+    responses: {
+      [JSON.stringify(expectedArguments)]: { status: 0, stdout: nativeJson },
+    },
+  });
+  assert.equal(result.status, 0);
+  assert.equal(result.stdout, nativeJson);
+  assert.deepEqual(calls, [expectedArguments]);
+
+  const skill = readFileSync(join(pluginRoot, "skills", "invoke-claude", "SKILL.md"), "utf8");
+  assert.match(skill, /session_id/);
+  assert.match(skill, /claude --resume <session_id>/);
 });
