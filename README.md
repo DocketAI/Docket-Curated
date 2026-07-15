@@ -2,7 +2,7 @@
 
 `claude-code` is a Codex Plugin that will let Codex invoke and communicate with the user's existing Claude Code CLI and native sessions. It does not install, configure, authenticate, bundle, or replace Claude Code.
 
-The Plugin currently provides marketplace packaging, skill discovery, readiness diagnostics, fresh foreground Claude execution, session resume and handoff, and background session launch and observation. Attach and stop lifecycle, reviews, and multi-agent workflows are implemented by later stories.
+The Plugin currently provides marketplace packaging, skill discovery, readiness diagnostics, fresh foreground Claude execution, session resume and handoff, background session launch and observation, and background session attach and stop lifecycle. Consultation, reviews, and multi-agent workflows are implemented by later stories.
 
 ## Requirements
 
@@ -91,7 +91,40 @@ node <absolute-adapter-path> agents logs <id>
 
 `agents logs <id>` routes to `claude logs <id>`, streaming native output and preserving the exit code unchanged.
 
-Attach and stop lifecycle, consultation, review, write delegation, and concurrency remain unavailable at this story boundary.
+## Attach to and stop background sessions
+
+Before attaching to or stopping a session, confirm it exists: run `status --cwd <cwd> <id>`; if `not-found`, report it and do not invoke attach or stop.
+
+To attach to a running background session:
+
+```text
+node <absolute-adapter-path> agents attach <id>
+```
+
+`agents attach <id>` routes to `claude attach <id>` with inherited terminal I/O; native exit status is preserved.
+
+To stop a running background session, confirm the native state first:
+
+1. Run `status --cwd <cwd> <id>` to confirm the exact native state.
+2. If `not-found`, report it and do not invoke stop.
+3. If the state is `done`, `failed`, or `stopped`, report the unchanged state as a no-op and do not invoke stop.
+4. If the state is `working` or `blocked`, invoke `agents stop <id>`, then rerun `status --cwd <cwd> <id>` to report the resulting state.
+
+```text
+node <absolute-adapter-path> agents stop <id>
+```
+
+`agents stop <id>` routes to `claude stop <id>`, preserving native stdout, stderr, and exit status.
+
+To open the native Claude agent view scoped to a directory:
+
+```text
+node <absolute-adapter-path> agents --cwd <absolute-directory-path>
+```
+
+`agents --cwd <abs>` opens the native view scoped to that directory. Do not scrape, reinterpret, or automate the native UI.
+
+Consultation, review, write delegation, and concurrency remain unavailable at this story boundary.
 
 ## Test
 

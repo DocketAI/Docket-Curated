@@ -445,14 +445,14 @@ const readTask = () => {
   return task;
 };
 
-const spawnInherited = (nativeArguments, cwd) => {
+const spawnInherited = (nativeArguments, cwd, stdin = "ignore") => {
   let result;
   try {
     result = spawnSync("claude", nativeArguments, {
       cwd,
       env: process.env,
       shell: false,
-      stdio: ["ignore", "inherit", "inherit"],
+      stdio: [stdin, "inherit", "inherit"],
     });
   } catch (error) {
     process.stderr.write(`claude-adapter: unable to start claude: ${error.message}\n`);
@@ -557,25 +557,30 @@ const runStatus = ({ cwd, id }) => {
 };
 
 const runAgents = (args) => {
-  if (args.length === 0 || args[0] === "--cwd") {
-    failInput("agents --cwd (view mode) is not available until Story 1.6");
+  if (args.length === 0) {
+    failInput("expected agents [--cwd <absolute-path> | logs|attach|stop <id>]");
     return;
   }
-  const [subcommand, ...rest] = args;
-  if (subcommand === "logs") {
-    if (rest.length !== 1 || !rest[0]) {
-      failInput("expected agents logs <id>");
+  if (args[0] === "--cwd") {
+    if (args.length !== 2 || !args[1]) {
+      failInput("expected agents --cwd <absolute-path>");
       return;
     }
-    spawnInherited(["logs", rest[0]], process.cwd());
+    const cwd = args[1];
+    if (!validateCwd(cwd)) return;
+    spawnInherited(["agents", "--cwd", cwd], cwd, "inherit");
     return;
   }
-  if (subcommand === "attach") {
-    failInput("agents attach is not available until Story 1.6");
-    return;
-  }
-  if (subcommand === "stop") {
-    failInput("agents stop is not available until Story 1.6");
+  // logs/attach/stop are stateless native pass-throughs: the lifecycle protocol
+  // (confirm state, terminal no-op, post-stop verify, not-found) lives in the skill,
+  // which composes `status` with these. Only attach is interactive (inherits stdin).
+  const [subcommand, ...rest] = args;
+  if (subcommand === "logs" || subcommand === "attach" || subcommand === "stop") {
+    if (rest.length !== 1 || !rest[0] || rest[0].startsWith("--")) {
+      failInput(`expected agents ${subcommand} <id>`);
+      return;
+    }
+    spawnInherited([subcommand, rest[0]], process.cwd(), subcommand === "attach" ? "inherit" : "ignore");
     return;
   }
   failInput(`unknown agents sub-command: ${subcommand}`);

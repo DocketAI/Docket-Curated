@@ -69,4 +69,37 @@ node <absolute-adapter-path> agents logs <id>
 
 `agents logs <id>` routes directly to `claude logs <id>`, streaming native output and preserving exit code unchanged.
 
-Attach, stop, and background session lifecycle management are added by Story 1.6. Consultation, review, write delegation, and concurrency recipes are added by later Plugin stories.
+## Background session lifecycle
+
+Before attaching to or stopping a background session, confirm the session exists: run `status --cwd <cwd> <id>` and check for `not-found`. If `not-found`, report it and do not invoke attach or stop.
+
+To attach to a running background session:
+
+```text
+node <absolute-adapter-path> agents attach <id>
+```
+
+`agents attach <id>` routes to `claude attach <id>` with inherited terminal I/O; native exit status is preserved unchanged.
+
+To stop a running background session:
+
+1. Run `status --cwd <cwd> <id>` to confirm the exact native state.
+2. If `not-found`, report it and do not invoke stop.
+3. If the state is `done`, `failed`, or `stopped`, report the unchanged state as a no-op and do not invoke stop.
+4. If the state is `working` or `blocked`, invoke:
+
+```text
+node <absolute-adapter-path> agents stop <id>
+```
+
+Then rerun `status --cwd <cwd> <id>` to report the resulting native state. `agents stop <id>` routes to `claude stop <id>`, preserving native stdout, stderr, and exit status unchanged.
+
+To open the native Claude agent view scoped to a directory:
+
+```text
+node <absolute-adapter-path> agents --cwd <absolute-directory-path>
+```
+
+`agents --cwd <abs>` opens the native agent view scoped to that directory with inherited terminal I/O. Do not scrape, reinterpret, or automate the native UI behavior.
+
+Consultation, review, write delegation, and concurrency recipes are added by later Plugin stories.

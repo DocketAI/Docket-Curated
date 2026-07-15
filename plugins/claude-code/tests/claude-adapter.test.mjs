@@ -325,7 +325,10 @@ test("package and discovery contract is exact", () => {
   assert.match(readme, /status --cwd <absolute-repository-path> <id>/);
   assert.match(readme, /agents logs <id>/);
   assert.match(readme, /not-found/);
-  assert.match(readme, /Attach and stop lifecycle.*remain unavailable/s);
+  assert.match(readme, /agents attach <id>/);
+  assert.match(readme, /agents stop <id>/);
+  assert.match(readme, /agents --cwd <absolute-directory-path>/);
+  assert.match(readme, /Consultation.*review.*write delegation.*and concurrency remain unavailable/s);
 });
 
 test("discovery content remains approved and policy-neutral", () => {
@@ -419,7 +422,40 @@ test("discovery content remains approved and policy-neutral", () => {
       "",
       "`agents logs <id>` routes directly to `claude logs <id>`, streaming native output and preserving exit code unchanged.",
       "",
-      "Attach, stop, and background session lifecycle management are added by Story 1.6. Consultation, review, write delegation, and concurrency recipes are added by later Plugin stories.",
+      "## Background session lifecycle",
+      "",
+      "Before attaching to or stopping a background session, confirm the session exists: run `status --cwd <cwd> <id>` and check for `not-found`. If `not-found`, report it and do not invoke attach or stop.",
+      "",
+      "To attach to a running background session:",
+      "",
+      "```text",
+      "node <absolute-adapter-path> agents attach <id>",
+      "```",
+      "",
+      "`agents attach <id>` routes to `claude attach <id>` with inherited terminal I/O; native exit status is preserved unchanged.",
+      "",
+      "To stop a running background session:",
+      "",
+      "1. Run `status --cwd <cwd> <id>` to confirm the exact native state.",
+      "2. If `not-found`, report it and do not invoke stop.",
+      "3. If the state is `done`, `failed`, or `stopped`, report the unchanged state as a no-op and do not invoke stop.",
+      "4. If the state is `working` or `blocked`, invoke:",
+      "",
+      "```text",
+      "node <absolute-adapter-path> agents stop <id>",
+      "```",
+      "",
+      "Then rerun `status --cwd <cwd> <id>` to report the resulting native state. `agents stop <id>` routes to `claude stop <id>`, preserving native stdout, stderr, and exit status unchanged.",
+      "",
+      "To open the native Claude agent view scoped to a directory:",
+      "",
+      "```text",
+      "node <absolute-adapter-path> agents --cwd <absolute-directory-path>",
+      "```",
+      "",
+      "`agents --cwd <abs>` opens the native agent view scoped to that directory with inherited terminal I/O. Do not scrape, reinterpret, or automate the native UI behavior.",
+      "",
+      "Consultation, review, write delegation, and concurrency recipes are added by later Plugin stories.",
       "",
     ].join("\n"),
   );
@@ -887,20 +923,6 @@ test("foreground grammar and task validation fail before Claude starts", () => {
   assert.equal(unknown.result.status, 2);
   assert.equal(unknown.result.stderr, "claude-adapter: unknown command: bogus\n");
   assert.deepEqual(unknown.calls, []);
-});
-
-test("agents 1.6-gated sub-commands exit 2 and name Story 1.6", () => {
-  const gated = [
-    { args: ["agents", "attach", "ID1"], label: "agents attach" },
-    { args: ["agents", "stop", "ID1"], label: "agents stop" },
-    { args: ["agents", "--cwd", repoRoot], label: "agents --cwd view" },
-  ];
-  for (const { args, label } of gated) {
-    const { result, calls } = runAdapter({ args });
-    assert.equal(result.status, 2, label);
-    assert.match(result.stderr, /1\.6/);
-    assert.deepEqual(calls, []);
-  }
 });
 
 test("invalid option combinations are rejected before spawn", () => {
@@ -1393,6 +1415,121 @@ test("agents grammar and unknown sub-commands fail before spawn", () => {
     assert.match(result.stderr, /^claude-adapter: /);
     assert.deepEqual(calls, []);
   }
+});
+
+test("agents attach routes to claude attach and preserves native output and exit", () => {
+  const attachKey = JSON.stringify(["attach", "job-456"]);
+  const { result, calls, invocations } = runAdapter({
+    args: ["agents", "attach", "job-456"],
+    input: "interactive stdin sentinel\n",
+    responses: { [attachKey]: { status: 0, stdout: "attached to session\n" } },
+  });
+  assert.equal(result.status, 0);
+  assert.equal(result.stdout, "attached to session\n");
+  assert.deepEqual(calls, [["attach", "job-456"]]);
+  // attach is interactive: caller stdin and cwd reach native claude
+  assert.equal(invocations[0].stdin, "interactive stdin sentinel\n");
+  assert.equal(invocations[0].cwd, resolve(repoRoot));
+
+  // native failure preserved
+  const failKey = JSON.stringify(["attach", "bad-id"]);
+  const failed = runAdapter({
+    args: ["agents", "attach", "bad-id"],
+    responses: { [failKey]: { status: 1, stderr: "session not found\n" } },
+  });
+  assert.equal(failed.result.status, 1);
+  assert.match(failed.result.stderr, /session not found/);
+});
+
+test("agents stop routes to claude stop and preserves native output and exit", () => {
+  const stopKey = JSON.stringify(["stop", "job-789"]);
+  const { result, calls, invocations } = runAdapter({
+    args: ["agents", "stop", "job-789"],
+    input: "should-be-ignored\n",
+    responses: { [stopKey]: { status: 0, stdout: "stopped\n" } },
+  });
+  assert.equal(result.status, 0);
+  assert.equal(result.stdout, "stopped\n");
+  assert.deepEqual(calls, [["stop", "job-789"]]);
+  // stop is non-interactive: stdin is ignored (native sees empty), cwd is the launch dir
+  assert.equal(invocations[0].stdin, "");
+  assert.equal(invocations[0].cwd, resolve(repoRoot));
+
+  // native failure preserved
+  const failKey = JSON.stringify(["stop", "bad-stop-id"]);
+  const failed = runAdapter({
+    args: ["agents", "stop", "bad-stop-id"],
+    responses: { [failKey]: { status: 1, stderr: "stop failed\n" } },
+  });
+  assert.equal(failed.result.status, 1);
+  assert.match(failed.result.stderr, /stop failed/);
+});
+
+test("agents --cwd routes to native agent view scoped to the given directory", () => {
+  const viewKey = JSON.stringify(["agents", "--cwd", repoRoot]);
+  const { result, calls, invocations } = runAdapter({
+    args: ["agents", "--cwd", repoRoot],
+    input: "view stdin sentinel\n",
+    responses: { [viewKey]: { status: 0, stdout: "agent view output\n" } },
+  });
+  assert.equal(result.status, 0);
+  assert.equal(result.stdout, "agent view output\n");
+  assert.deepEqual(calls, [["agents", "--cwd", repoRoot]]);
+  assert.equal(invocations[0].cwd, resolve(repoRoot));
+  // the native view is interactive: caller stdin reaches native claude
+  assert.equal(invocations[0].stdin, "view stdin sentinel\n");
+});
+
+test("agents view grammar errors exit 2 before spawn", () => {
+  const invalid = [
+    ["agents", "--cwd"],
+    ["agents", "--cwd", "relative/path"],
+    ["agents", "--cwd", join(repoRoot, "does-not-exist")],
+    ["agents", "--cwd", repoRoot, "extra"],
+  ];
+  for (const args of invalid) {
+    const { result, calls } = runAdapter({ args });
+    assert.equal(result.status, 2, JSON.stringify(args));
+    assert.match(result.stderr, /^claude-adapter: /);
+    assert.deepEqual(calls, []);
+  }
+});
+
+test("agents attach and stop grammar errors exit 2 before spawn", () => {
+  const invalid = [
+    ["agents", "attach"],
+    ["agents", "attach", "id1", "id2"],
+    ["agents", "attach", "--resume"],
+    ["agents", "stop"],
+    ["agents", "stop", "id1", "id2"],
+    ["agents", "stop", "--all"],
+  ];
+  for (const args of invalid) {
+    const { result, calls } = runAdapter({ args });
+    assert.equal(result.status, 2, JSON.stringify(args));
+    assert.match(result.stderr, /^claude-adapter: /);
+    assert.deepEqual(calls, []);
+  }
+});
+
+test("two-session attach and stop isolation carry only the supplied id", () => {
+  const attach1Key = JSON.stringify(["attach", "ID1"]);
+  const attach1 = runAdapter({
+    args: ["agents", "attach", "ID1"],
+    responses: { [attach1Key]: { status: 0, stdout: "attached-1\n" } },
+  });
+  assert.equal(attach1.result.status, 0);
+  assert.deepEqual(attach1.calls, [["attach", "ID1"]]);
+  assert.ok(!attach1.calls[0].includes("ID2"), "attach ID1 must not carry ID2");
+
+  const stop1Key = JSON.stringify(["stop", "ID1"]);
+  const stop1 = runAdapter({
+    args: ["agents", "stop", "ID1"],
+    responses: { [stop1Key]: { status: 0, stdout: "stopped-1\n" } },
+  });
+  assert.equal(stop1.result.status, 0);
+  assert.deepEqual(stop1.calls, [["stop", "ID1"]]);
+  assert.ok(!stop1.calls[0].includes("ID2"), "stop ID1 must not carry ID2");
 });
 
 test("two simultaneous background ids resolve to only their own entry", () => {
