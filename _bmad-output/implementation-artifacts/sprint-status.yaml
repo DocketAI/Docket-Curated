@@ -53,7 +53,7 @@ development_status:
   1-2-diagnose-claude-readiness: done
   1-3-run-foreground-claude-sessions: done
   1-4-continue-and-hand-off-exact-sessions: done
-  1-5-launch-and-observe-background-sessions: backlog
+  1-5-launch-and-observe-background-sessions: done
   1-6-attach-to-and-stop-background-sessions: backlog
   epic-1-retrospective: optional
   epic-2: backlog

@@ -321,6 +321,11 @@ test("package and discovery contract is exact", () => {
   assert.match(readme, /--ephemeral.*--no-session-persistence/);
   assert.match(readme, /non-conflicting Claude options.*adapter `--` delimiter/);
   assert.match(readme, /Native stdout, stderr, and numeric exit status pass through/);
+  assert.match(readme, /run --cwd.*--background/);
+  assert.match(readme, /status --cwd <absolute-repository-path> <id>/);
+  assert.match(readme, /agents logs <id>/);
+  assert.match(readme, /not-found/);
+  assert.match(readme, /Attach and stop lifecycle.*remain unavailable/s);
 });
 
 test("discovery content remains approved and policy-neutral", () => {
@@ -382,7 +387,39 @@ test("discovery content remains approved and policy-neutral", () => {
       "",
       "When the result exits `0` and the native JSON carries a `session_id` field, present that exact identifier and the directly usable `claude --resume <session_id>` command for handoff or follow-up.",
       "",
-      "Background lifecycle, consultation, review, write delegation, and concurrency recipes are added by later Plugin stories.",
+      "## Background run and observation",
+      "",
+      "To launch work without blocking, add `--background`:",
+      "",
+      "```text",
+      "node <absolute-adapter-path> run --cwd <absolute-repository-path> --background [--resume <id> | --session-id <uuid>] [-- <native-options...>]",
+      "```",
+      "",
+      "Write the task through the host process API's stdin/input channel and close EOF exactly as for a foreground run. The adapter spawns `claude --bg` and passes through native launch output and the short `id`. Never present native launch success as task completion; it is launch confirmation only.",
+      "",
+      "To query the state of a background session:",
+      "",
+      "```text",
+      "node <absolute-adapter-path> status --cwd <absolute-repository-path> <id>",
+      "```",
+      "",
+      "`status` returns the exact native entry from `claude agents --json --all --cwd <cwd>` whose `id` exactly equals the supplied `<id>`, preserving native `state`, `status`, and `waitingFor` fields without mapping. When no entry's `id` matches, it returns exactly `{\"status\":\"not-found\",\"ref\":\"<id>\"}` on exit `1`. State-specific presentation rules:",
+      "",
+      "- `working` or `blocked`: logs are non-final output with the background `id`; include `waitingFor` when present.",
+      "- `done`: present native final output and attach or resume information.",
+      "- `failed` or `stopped`: preserve native failure evidence and any partial logs as non-final, retaining attach or resume information.",
+      "",
+      "Only when a native or host boundary supplies an explicit truncation signal, add a separate `PARTIAL OUTPUT` label outside the unchanged payload and retain the exact background `id`. Without an explicit signal, make no truncation claim.",
+      "",
+      "To retrieve recent logs for a background session:",
+      "",
+      "```text",
+      "node <absolute-adapter-path> agents logs <id>",
+      "```",
+      "",
+      "`agents logs <id>` routes directly to `claude logs <id>`, streaming native output and preserving exit code unchanged.",
+      "",
+      "Attach, stop, and background session lifecycle management are added by Story 1.6. Consultation, review, write delegation, and concurrency recipes are added by later Plugin stories.",
       "",
     ].join("\n"),
   );
@@ -833,6 +870,9 @@ test("foreground grammar and task validation fail before Claude starts", () => {
     { args: ["run", "--cwd", repoRoot], input: "" },
     { args: ["run", "--cwd", repoRoot], input: " \n\t" },
     { args: ["run", "--cwd", repoRoot], input: "bad\0task" },
+    { args: ["run", "--cwd", repoRoot, "--background"], input: "" },
+    { args: ["run", "--cwd", repoRoot, "--background"], input: " \n\t" },
+    { args: ["run", "--cwd", repoRoot, "--background"], input: "bad\0task" },
   ];
 
   for (const item of invalid) {
@@ -843,32 +883,27 @@ test("foreground grammar and task validation fail before Claude starts", () => {
     assert.deepEqual(calls, []);
   }
 
-  const unknown = runAdapter({ args: ["status"], input: "task" });
+  const unknown = runAdapter({ args: ["bogus"], input: "task" });
   assert.equal(unknown.result.status, 2);
-  assert.equal(unknown.result.stderr, "claude-adapter: unknown command: status\n");
+  assert.equal(unknown.result.stderr, "claude-adapter: unknown command: bogus\n");
   assert.deepEqual(unknown.calls, []);
 });
 
-test("future adapter options name their owning story", () => {
-  const futureOptions = [
-    {
-      args: ["--background"],
-      stderr: "claude-adapter: --background is not available until Story 1.5\n",
-    },
+test("agents 1.6-gated sub-commands exit 2 and name Story 1.6", () => {
+  const gated = [
+    { args: ["agents", "attach", "ID1"], label: "agents attach" },
+    { args: ["agents", "stop", "ID1"], label: "agents stop" },
+    { args: ["agents", "--cwd", repoRoot], label: "agents --cwd view" },
   ];
-
-  for (const future of futureOptions) {
-    const { result, calls } = runAdapter({
-      args: ["run", "--cwd", repoRoot, ...future.args],
-      input: "task",
-    });
-    assert.equal(result.status, 2);
-    assert.equal(result.stderr, future.stderr);
+  for (const { args, label } of gated) {
+    const { result, calls } = runAdapter({ args });
+    assert.equal(result.status, 2, label);
+    assert.match(result.stderr, /1\.6/);
     assert.deepEqual(calls, []);
   }
 });
 
-test("invalid future-option combinations are reported before spawn", () => {
+test("invalid option combinations are rejected before spawn", () => {
   const combinations = [
     {
       args: ["--resume", "session", "--session-id", "uuid"],
@@ -1173,4 +1208,214 @@ test("exit-0 native JSON with session_id passes through for handoff rendering", 
   const skill = readFileSync(join(pluginRoot, "skills", "invoke-claude", "SKILL.md"), "utf8");
   assert.match(skill, /session_id/);
   assert.match(skill, /claude --resume <session_id>/);
+});
+
+test("background launch spawns --bg with task as positional and preserves native output", () => {
+  const task = "do this in background";
+  const bgArgs = ["--bg", "--", task];
+  const responses = {
+    [JSON.stringify(bgArgs)]: { status: 0, stdout: '{"id":"short-bg-1","status":"launched"}\n' },
+  };
+  const { result, calls } = runAdapter({
+    args: ["run", "--cwd", repoRoot, "--background"],
+    input: task,
+    responses,
+  });
+  assert.equal(result.status, 0);
+  assert.equal(result.stdout, '{"id":"short-bg-1","status":"launched"}\n');
+  assert.deepEqual(calls, [bgArgs]);
+  assert.ok(!calls[0].includes("-p"), "background must not include -p");
+  assert.ok(!calls[0].includes("--input-format"), "background must not include --input-format");
+  assert.ok(!calls[0].includes("--output-format"), "background must not include --output-format");
+  assert.ok(!calls[0].includes("--no-session-persistence"), "background must not include --no-session-persistence");
+});
+
+test("background native pass-through order preserves --bg before native options", () => {
+  const task = "background task";
+  const bgPassArgs = ["--bg", "--model", "opus", "--", task];
+  const responses = {
+    [JSON.stringify(bgPassArgs)]: { status: 0, stdout: '{"id":"bg-2"}\n' },
+  };
+  const { result, calls } = runAdapter({
+    args: ["run", "--cwd", repoRoot, "--background", "--", "--model", "opus"],
+    input: task,
+    responses,
+  });
+  assert.equal(result.status, 0);
+  assert.deepEqual(calls, [bgPassArgs]);
+  assert.ok(calls[0].indexOf("--bg") < calls[0].indexOf("--model"));
+});
+
+test("background with identity flag places identity after --bg and before native options", () => {
+  const task = "bg task";
+  const bgResumeArgs = ["--bg", "--resume", "S1", "--", task];
+  const responses = {
+    [JSON.stringify(bgResumeArgs)]: { status: 0, stdout: '{"id":"bg-3"}\n' },
+  };
+  const { result, calls } = runAdapter({
+    args: ["run", "--cwd", repoRoot, "--background", "--resume", "S1"],
+    input: task,
+    responses,
+  });
+  assert.equal(result.status, 0);
+  assert.deepEqual(calls, [bgResumeArgs]);
+  assert.ok(calls[0].indexOf("--bg") < calls[0].indexOf("--resume"));
+  assert.ok(calls[0].indexOf("--resume") < calls[0].indexOf("--"));
+
+  // session-id on background
+  const bgSessionArgs = ["--bg", "--session-id", "uuid-bg", "--", task];
+  const { result: sidResult, calls: sidCalls } = runAdapter({
+    args: ["run", "--cwd", repoRoot, "--background", "--session-id", "uuid-bg"],
+    input: task,
+    responses: { [JSON.stringify(bgSessionArgs)]: { status: 0, stdout: '{"id":"bg-4"}\n' } },
+  });
+  assert.equal(sidResult.status, 0);
+  assert.deepEqual(sidCalls, [bgSessionArgs]);
+});
+
+test("status matches exact id and returns entry verbatim on exit 0", () => {
+  const entries = [
+    { id: "ID1", state: "done", status: "completed" },
+    { id: "ID2", state: "working", status: "running", waitingFor: null },
+    { id: "ID3", state: "failed", status: "error" },
+  ];
+  const agentsKey = JSON.stringify(["agents", "--json", "--all", "--cwd", repoRoot]);
+  const { result, calls } = runAdapter({
+    args: ["status", "--cwd", repoRoot, "ID2"],
+    responses: { [agentsKey]: { status: 0, stdout: `${JSON.stringify(entries)}\n` } },
+  });
+  assert.equal(result.status, 0);
+  assert.deepEqual(JSON.parse(result.stdout), entries[1]);
+  assert.deepEqual(calls, [["agents", "--json", "--all", "--cwd", repoRoot]]);
+});
+
+test("status not-found emits exact diagnostic and exits 1 even when names and prefixes exist", () => {
+  const entries = [
+    { id: "ID1", state: "done", name: "session-one" },
+    { id: "ID1-suffix", state: "working" },
+    { id: "ID10", state: "done" },
+  ];
+  const agentsKey = JSON.stringify(["agents", "--json", "--all", "--cwd", repoRoot]);
+  const { result, calls } = runAdapter({
+    args: ["status", "--cwd", repoRoot, "NOPE"],
+    responses: { [agentsKey]: { status: 0, stdout: `${JSON.stringify(entries)}\n` } },
+  });
+  assert.equal(result.status, 1);
+  assert.deepEqual(JSON.parse(result.stdout), { status: "not-found", ref: "NOPE" });
+  assert.deepEqual(calls, [["agents", "--json", "--all", "--cwd", repoRoot]]);
+});
+
+test("status native failure preserves native output and exits 1", () => {
+  const agentsKey = JSON.stringify(["agents", "--json", "--all", "--cwd", repoRoot]);
+
+  // nonzero exit from agents command
+  const nonzero = runAdapter({
+    args: ["status", "--cwd", repoRoot, "ID1"],
+    responses: { [agentsKey]: { status: 1, stderr: "native agents error\n", stdout: "" } },
+  });
+  assert.equal(nonzero.result.status, 1);
+  assert.match(nonzero.result.stderr, /native agents error/);
+
+  // non-JSON stdout from agents command
+  const nonJson = runAdapter({
+    args: ["status", "--cwd", repoRoot, "ID1"],
+    responses: { [agentsKey]: { status: 0, stdout: "not json output\n" } },
+  });
+  assert.equal(nonJson.result.status, 1);
+  assert.equal(nonJson.result.stdout, "not json output\n");
+
+  // nonzero exit with no native output still yields an adapter diagnostic
+  const silent = runAdapter({
+    args: ["status", "--cwd", repoRoot, "ID1"],
+    responses: { [agentsKey]: { status: 3, stdout: "", stderr: "" } },
+  });
+  assert.equal(silent.result.status, 1);
+  assert.match(silent.result.stderr, /^claude-adapter: /);
+});
+
+test("status tolerates a null entry in the native array without crashing", () => {
+  const agentsKey = JSON.stringify(["agents", "--json", "--all", "--cwd", repoRoot]);
+  const entries = [null, { id: "ID1", state: "working" }];
+  const { result } = runAdapter({
+    args: ["status", "--cwd", repoRoot, "ID1"],
+    responses: { [agentsKey]: { status: 0, stdout: `${JSON.stringify(entries)}\n` } },
+  });
+  assert.equal(result.status, 0);
+  assert.deepEqual(JSON.parse(result.stdout), { id: "ID1", state: "working" });
+});
+
+test("status grammar errors exit 2 before spawn", () => {
+  const invalid = [
+    ["status"],
+    ["status", "ID1"],
+    ["status", "--cwd", repoRoot],
+    ["status", "--cwd", repoRoot, "ID1", "extra"],
+    ["status", "--cwd", "relative/path", "ID1"],
+  ];
+  for (const args of invalid) {
+    const { result, calls } = runAdapter({ args });
+    assert.equal(result.status, 2, JSON.stringify(args));
+    assert.match(result.stderr, /^claude-adapter: /);
+    assert.deepEqual(calls, []);
+  }
+});
+
+test("agents logs routes to claude logs and preserves native output and exit", () => {
+  const logsKey = JSON.stringify(["logs", "job-123"]);
+  const { result, calls } = runAdapter({
+    args: ["agents", "logs", "job-123"],
+    responses: { [logsKey]: { status: 0, stdout: "recent log output\n" } },
+  });
+  assert.equal(result.status, 0);
+  assert.equal(result.stdout, "recent log output\n");
+  assert.deepEqual(calls, [["logs", "job-123"]]);
+
+  // nonzero exit preserved
+  const failedKey = JSON.stringify(["logs", "bad-id"]);
+  const failed = runAdapter({
+    args: ["agents", "logs", "bad-id"],
+    responses: { [failedKey]: { status: 1, stderr: "logs not found\n" } },
+  });
+  assert.equal(failed.result.status, 1);
+  assert.match(failed.result.stderr, /logs not found/);
+});
+
+test("agents grammar and unknown sub-commands fail before spawn", () => {
+  const invalid = [
+    ["agents"],
+    ["agents", "logs"],
+    ["agents", "logs", "id1", "id2"],
+    ["agents", "bogus"],
+  ];
+  for (const args of invalid) {
+    const { result, calls } = runAdapter({ args });
+    assert.equal(result.status, 2, JSON.stringify(args));
+    assert.match(result.stderr, /^claude-adapter: /);
+    assert.deepEqual(calls, []);
+  }
+});
+
+test("two simultaneous background ids resolve to only their own entry", () => {
+  const entries = [
+    { id: "BG-1", state: "working", status: "running" },
+    { id: "BG-2", state: "done", status: "completed", result: "ok" },
+  ];
+  const agentsKey = JSON.stringify(["agents", "--json", "--all", "--cwd", repoRoot]);
+  const responses = { [agentsKey]: { status: 0, stdout: `${JSON.stringify(entries)}\n` } };
+
+  const status1 = runAdapter({
+    args: ["status", "--cwd", repoRoot, "BG-1"],
+    responses,
+  });
+  assert.equal(status1.result.status, 0);
+  assert.deepEqual(JSON.parse(status1.result.stdout), entries[0]);
+  assert.ok(!status1.result.stdout.includes("BG-2"), "BG-1 result must not contain BG-2");
+
+  const status2 = runAdapter({
+    args: ["status", "--cwd", repoRoot, "BG-2"],
+    responses,
+  });
+  assert.equal(status2.result.status, 0);
+  assert.deepEqual(JSON.parse(status2.result.stdout), entries[1]);
+  assert.ok(!status2.result.stdout.includes("BG-1"), "BG-2 result must not contain BG-1");
 });

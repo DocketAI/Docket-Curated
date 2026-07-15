@@ -2,7 +2,7 @@
 
 `claude-code` is a Codex Plugin that will let Codex invoke and communicate with the user's existing Claude Code CLI and native sessions. It does not install, configure, authenticate, bundle, or replace Claude Code.
 
-The Plugin currently provides marketplace packaging, skill discovery, readiness diagnostics, fresh foreground Claude execution, and session resume and handoff. Reviews, background lifecycle, and multi-agent workflows are implemented by later stories.
+The Plugin currently provides marketplace packaging, skill discovery, readiness diagnostics, fresh foreground Claude execution, session resume and handoff, and background session launch and observation. Attach and stop lifecycle, reviews, and multi-agent workflows are implemented by later stories.
 
 ## Requirements
 
@@ -63,7 +63,35 @@ Use `--resume <id>` to continue an exact prior session by its native identifier.
 
 Native stdout, stderr, and numeric exit status pass through without a Plugin result envelope. The adapter does not parse or infer truncation from Claude JSON. When the result exits `0` and the native JSON carries a `session_id` field, present that exact identifier and the directly usable `claude --resume <session_id>` command for handoff or follow-up.
 
-Background lifecycle, consultation, review, write delegation, and concurrency remain unavailable at this story boundary.
+## Run a background task and observe its status
+
+To launch work without blocking, add `--background`:
+
+```text
+node <absolute-adapter-path> run --cwd <absolute-repository-path> --background [--resume <id> | --session-id <uuid>] [-- <native-options...>]
+```
+
+Send the task through stdin and close EOF exactly as for a foreground run. The adapter launches `claude --bg` and returns native launch output and the short `id`. Never present launch success as task completion.
+
+To query the native state of a background session:
+
+```text
+node <absolute-adapter-path> status --cwd <absolute-repository-path> <id>
+```
+
+`status` spawns `claude agents --json --all --cwd <cwd>` and returns the entry whose `id` exactly equals the supplied `<id>`, with native `state`, `status`, and `waitingFor` fields unchanged. When no entry matches, it returns `{"status":"not-found","ref":"<id>"}` on exit `1`.
+
+State-specific presentation: `working` or `blocked` logs are non-final with `waitingFor` when present; `done` exposes native final output with attach or resume information; `failed` or `stopped` preserves native failure evidence and partial logs as non-final. Only when a native or host boundary supplies an explicit truncation signal, add a separate `PARTIAL OUTPUT` label and retain the exact background `id`. Without an explicit signal, make no truncation claim.
+
+To retrieve recent logs for a background session:
+
+```text
+node <absolute-adapter-path> agents logs <id>
+```
+
+`agents logs <id>` routes to `claude logs <id>`, streaming native output and preserving the exit code unchanged.
+
+Attach and stop lifecycle, consultation, review, write delegation, and concurrency remain unavailable at this story boundary.
 
 ## Test
 

@@ -37,4 +37,36 @@ Return native stdout, stderr, and exit status without a Plugin result envelope o
 
 When the result exits `0` and the native JSON carries a `session_id` field, present that exact identifier and the directly usable `claude --resume <session_id>` command for handoff or follow-up.
 
-Background lifecycle, consultation, review, write delegation, and concurrency recipes are added by later Plugin stories.
+## Background run and observation
+
+To launch work without blocking, add `--background`:
+
+```text
+node <absolute-adapter-path> run --cwd <absolute-repository-path> --background [--resume <id> | --session-id <uuid>] [-- <native-options...>]
+```
+
+Write the task through the host process API's stdin/input channel and close EOF exactly as for a foreground run. The adapter spawns `claude --bg` and passes through native launch output and the short `id`. Never present native launch success as task completion; it is launch confirmation only.
+
+To query the state of a background session:
+
+```text
+node <absolute-adapter-path> status --cwd <absolute-repository-path> <id>
+```
+
+`status` returns the exact native entry from `claude agents --json --all --cwd <cwd>` whose `id` exactly equals the supplied `<id>`, preserving native `state`, `status`, and `waitingFor` fields without mapping. When no entry's `id` matches, it returns exactly `{"status":"not-found","ref":"<id>"}` on exit `1`. State-specific presentation rules:
+
+- `working` or `blocked`: logs are non-final output with the background `id`; include `waitingFor` when present.
+- `done`: present native final output and attach or resume information.
+- `failed` or `stopped`: preserve native failure evidence and any partial logs as non-final, retaining attach or resume information.
+
+Only when a native or host boundary supplies an explicit truncation signal, add a separate `PARTIAL OUTPUT` label outside the unchanged payload and retain the exact background `id`. Without an explicit signal, make no truncation claim.
+
+To retrieve recent logs for a background session:
+
+```text
+node <absolute-adapter-path> agents logs <id>
+```
+
+`agents logs <id>` routes directly to `claude logs <id>`, streaming native output and preserving exit code unchanged.
+
+Attach, stop, and background session lifecycle management are added by Story 1.6. Consultation, review, write delegation, and concurrency recipes are added by later Plugin stories.

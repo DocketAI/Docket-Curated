@@ -145,10 +145,6 @@ const parseRunArguments = (args) => {
   if (ephemeral && resume !== null) {
     return failCombination("--ephemeral", "--resume");
   }
-  if (background) {
-    failInput("--background is not available until Story 1.5");
-    return null;
-  }
 
   for (const option of nativeOptions) {
     const name = option.startsWith("--") ? option.split("=", 1)[0] : option;
@@ -158,7 +154,18 @@ const parseRunArguments = (args) => {
     }
   }
 
-  return { cwd, ephemeral, resume, sessionId, nativeOptions };
+  return { cwd, ephemeral, background, resume, sessionId, nativeOptions };
+};
+
+const parseStatusArguments = (args) => {
+  if (args.length !== 3 || args[0] !== "--cwd" || !args[1] || !args[2]) {
+    failInput("expected status --cwd <absolute-path> <id>");
+    return null;
+  }
+  const cwd = args[1];
+  const id = args[2];
+  if (!validateCwd(cwd)) return null;
+  return { cwd, id };
 };
 
 const parseVersion = (value) => {
@@ -419,42 +426,26 @@ const runCheck = (cwd) => {
   );
 };
 
-const runForeground = ({ cwd, ephemeral, resume, sessionId, nativeOptions }) => {
+const readTask = () => {
   let task;
   try {
     task = readFileSync(0, "utf8");
   } catch (error) {
     failInput(`unable to read task from stdin: ${error.message}`);
-    return;
+    return null;
   }
   if (!task.trim()) {
     failInput("delegated task on stdin must not be empty");
-    return;
+    return null;
   }
   if (task.includes("\0")) {
     failInput("delegated task on stdin must not contain NUL");
-    return;
+    return null;
   }
+  return task;
+};
 
-  const identityFlag = resume !== null
-    ? ["--resume", resume]
-    : sessionId !== null
-      ? ["--session-id", sessionId]
-      : [];
-
-  const nativeArguments = [
-    "-p",
-    "--input-format",
-    "text",
-    "--output-format",
-    "json",
-    ...identityFlag,
-    ...(ephemeral ? ["--no-session-persistence"] : []),
-    ...nativeOptions,
-    "--",
-    task,
-  ];
-
+const spawnInherited = (nativeArguments, cwd) => {
   let result;
   try {
     result = spawnSync("claude", nativeArguments, {
@@ -486,15 +477,127 @@ const runForeground = ({ cwd, ephemeral, resume, sessionId, nativeOptions }) => 
   process.exitCode = 1;
 };
 
+const runForeground = ({ cwd, ephemeral, resume, sessionId, nativeOptions }) => {
+  const task = readTask();
+  if (task === null) return;
+
+  const identityFlag = resume !== null
+    ? ["--resume", resume]
+    : sessionId !== null
+      ? ["--session-id", sessionId]
+      : [];
+
+  const nativeArguments = [
+    "-p",
+    "--input-format",
+    "text",
+    "--output-format",
+    "json",
+    ...identityFlag,
+    ...(ephemeral ? ["--no-session-persistence"] : []),
+    ...nativeOptions,
+    "--",
+    task,
+  ];
+
+  spawnInherited(nativeArguments, cwd);
+};
+
+const runBackground = ({ cwd, resume, sessionId, nativeOptions }) => {
+  const task = readTask();
+  if (task === null) return;
+
+  const identityFlag = resume !== null
+    ? ["--resume", resume]
+    : sessionId !== null
+      ? ["--session-id", sessionId]
+      : [];
+
+  const nativeArguments = ["--bg", ...identityFlag, ...nativeOptions, "--", task];
+  spawnInherited(nativeArguments, cwd);
+};
+
+const runStatus = ({ cwd, id }) => {
+  const agentsArgs = ["agents", "--json", "--all", "--cwd", cwd];
+  const result = invokeClaude(agentsArgs, cwd);
+
+  if (result.error || result.status !== 0) {
+    if (result.stdout) process.stdout.write(result.stdout);
+    if (result.stderr) process.stderr.write(result.stderr);
+    if (!result.stdout && !result.stderr) {
+      process.stderr.write(`claude-adapter: ${nativeError(result, agentsArgs)}\n`);
+    }
+    process.exitCode = 1;
+    return;
+  }
+
+  let entries;
+  try {
+    entries = JSON.parse(result.stdout ?? "");
+    if (!Array.isArray(entries)) throw new Error("not an array");
+  } catch {
+    if (result.stdout) process.stdout.write(result.stdout);
+    if (result.stderr) process.stderr.write(result.stderr);
+    if (!result.stdout && !result.stderr) {
+      process.stderr.write("claude-adapter: claude agents returned no usable output\n");
+    }
+    process.exitCode = 1;
+    return;
+  }
+
+  const entry = entries.find((e) => e && e.id === id);
+  if (entry !== undefined) {
+    process.stdout.write(`${JSON.stringify(entry)}\n`);
+    process.exitCode = 0;
+    return;
+  }
+
+  process.stdout.write(`${JSON.stringify({ status: "not-found", ref: id })}\n`);
+  process.exitCode = 1;
+};
+
+const runAgents = (args) => {
+  if (args.length === 0 || args[0] === "--cwd") {
+    failInput("agents --cwd (view mode) is not available until Story 1.6");
+    return;
+  }
+  const [subcommand, ...rest] = args;
+  if (subcommand === "logs") {
+    if (rest.length !== 1 || !rest[0]) {
+      failInput("expected agents logs <id>");
+      return;
+    }
+    spawnInherited(["logs", rest[0]], process.cwd());
+    return;
+  }
+  if (subcommand === "attach") {
+    failInput("agents attach is not available until Story 1.6");
+    return;
+  }
+  if (subcommand === "stop") {
+    failInput("agents stop is not available until Story 1.6");
+    return;
+  }
+  failInput(`unknown agents sub-command: ${subcommand}`);
+};
+
 const [command, ...args] = process.argv.slice(2);
 if (command === "check") {
   const cwd = parseCheckArguments(args);
   if (cwd !== null) runCheck(cwd);
 } else if (command === "run") {
   const options = parseRunArguments(args);
-  if (options !== null) runForeground(options);
+  if (options !== null) {
+    if (options.background) runBackground(options);
+    else runForeground(options);
+  }
+} else if (command === "status") {
+  const options = parseStatusArguments(args);
+  if (options !== null) runStatus(options);
+} else if (command === "agents") {
+  runAgents(args);
 } else if (command === undefined) {
-  failInput("expected command: check or run");
+  failInput("expected command: check, run, status, or agents");
 } else {
   failInput(`unknown command: ${command}`);
 }
