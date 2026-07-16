@@ -17,6 +17,10 @@ Run the adapter using absolute paths:
 node <absolute-adapter-path> check --cwd <absolute-repository-path>
 ```
 
+On macOS, Claude Code stores login credentials in Keychain. When Codex uses a sandboxed permission profile, invoke this readiness command with host sandbox escalation (for example, `sandbox_permissions: "require_escalated"`) and use the same host escalation for every later adapter command. Do not first run the command inside the sandbox: approval or auto-review does not remove the sandbox unless escalation is requested, and blocked Keychain access can make Claude report `loggedIn: false`.
+
+If host escalation is denied or unavailable, report that result and stop. Do not run `claude auth login` as a workaround, treat a sandbox-produced `loggedIn: false` as proof that the user is logged out, or add `--dangerously-skip-permissions`; host escalation does not broaden any Claude-native permission or tool boundary.
+
 Continue only when the process exits `0` and its JSON status is `ready`. For every other status, present the unchanged readiness record and its `nextSteps`, then stop. Never execute a next step automatically and never start delegated Claude work after a non-ready result.
 
 The readiness command only inspects the active Node runtime and the existing Claude CLI's version, help, and authentication status. It does not install, upgrade, configure, authenticate, list sessions, or start a Claude task.

@@ -1,6 +1,6 @@
 {
   "name": "claude-code",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Invoke and communicate with the user's existing Claude Code CLI and native sessions from Codex.",
   "author": {
     "name": "Maneesh"
