@@ -11,12 +11,14 @@ The Plugin currently provides marketplace packaging, skill discovery, readiness 
 - Claude Code 2.1.207 or newer for readiness and later runtime stories
 - Node.js 24.11.0 or newer; release evidence uses exactly 24.11.0
 
-## Install from this marketplace
+## Install from Docket's private marketplace
 
-Add the repository root as a local Custom Marketplace:
+You need access to the `DocketAI/Docket-Curated` GitHub repository and working Git SSH authentication.
+
+Add the private repository as a Custom Marketplace:
 
 ```text
-codex plugin marketplace add <repository-root>
+codex plugin marketplace add git@github.com:DocketAI/Docket-Curated.git --ref main
 ```
 
 Install the Plugin:

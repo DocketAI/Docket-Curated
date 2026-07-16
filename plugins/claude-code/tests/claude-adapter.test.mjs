@@ -310,7 +310,10 @@ test("package and discovery contract is exact", () => {
   }
 
   const readme = readFileSync(join(repoRoot, "README.md"), "utf8");
-  assert.match(readme, /codex plugin marketplace add <repository-root>/);
+  assert.match(
+    readme,
+    /codex plugin marketplace add git@github\.com:DocketAI\/Docket-Curated\.git --ref main/,
+  );
   assert.match(readme, /codex plugin add claude-code@docket-curated/);
   assert.match(readme, /\$claude-code:invoke-claude/);
   assert.match(readme, /check --cwd <absolute-repository-path>/);
