@@ -2,7 +2,7 @@
 
 `claude-code` is a Codex Plugin that will let Codex invoke and communicate with the user's existing Claude Code CLI and native sessions. It does not install, configure, authenticate, bundle, or replace Claude Code.
 
-The Plugin currently provides marketplace packaging, skill discovery, readiness diagnostics, fresh foreground Claude execution, session resume and handoff, background session launch and observation, and background session attach and stop lifecycle. Consultation, reviews, and multi-agent workflows are implemented by later stories.
+The Plugin currently provides marketplace packaging, skill discovery, readiness diagnostics, fresh foreground Claude execution, session resume and handoff, background session launch and observation, background session attach and stop lifecycle, and read-only consultation. Reviews and multi-agent workflows are implemented by later stories.
 
 ## Requirements
 
@@ -124,7 +124,21 @@ node <absolute-adapter-path> agents --cwd <absolute-directory-path>
 
 `agents --cwd <abs>` opens the native view scoped to that directory. Do not scrape, reinterpret, or automate the native UI.
 
-Consultation, review, write delegation, and concurrency remain unavailable at this story boundary.
+## Ask Claude for read-only consultation
+
+After readiness reports `ready`, compose the adapter `run` command with fixed read-only authority:
+
+```text
+node <absolute-adapter-path> run --cwd <absolute-repository-path> -- --permission-mode plan --allowed-tools Read Grep Glob
+```
+
+Send the complete task through the host process API's stdin/input channel and close EOF. Do not interpolate the task into a shell command. The task reaches Claude verbatim; the Plugin adds no opinion about whether Claude should have been selected.
+
+Before invoking `run`, reject any caller-supplied `--permission-mode`, `--allowed-tools`, `--allowedTools`, `--disallowed-tools`, `--disallowedTools`, `--tools`, or `--dangerously-skip-permissions` option (including `--flag=value` forms) and name the exact rejected option. `Bash`, `Edit`, `Write`, and `NotebookEdit` are never added to the allowlist.
+
+Consultation is foreground only. Native stdout, stderr, and numeric exit status pass through without a Plugin result envelope or substitute answer. On failure, denial, or a Claude request for unavailable authority, native output is preserved unchanged. The Plugin never retries at broader permission and never substitutes a Codex-authored answer.
+
+Review, write delegation, and concurrency remain unavailable at this story boundary.
 
 ## Test
 

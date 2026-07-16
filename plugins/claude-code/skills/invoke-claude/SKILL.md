@@ -102,4 +102,18 @@ node <absolute-adapter-path> agents --cwd <absolute-directory-path>
 
 `agents --cwd <abs>` opens the native agent view scoped to that directory with inherited terminal I/O. Do not scrape, reinterpret, or automate the native UI behavior.
 
-Consultation, review, write delegation, and concurrency recipes are added by later Plugin stories.
+## Consultation (read-only)
+
+After readiness reports `ready`, compose the `run` command with fixed read-only native authority after the adapter `--` delimiter:
+
+```text
+node <absolute-adapter-path> run --cwd <absolute-repository-path> -- --permission-mode plan --allowed-tools Read Grep Glob
+```
+
+Write the complete caller-authored task through the host process API's stdin/input channel, then close EOF. Do not use `echo`, `printf`, command substitution, or an interpolating heredoc. The task reaches Claude verbatim as one positional argv value; the Plugin adds no opinion about whether Claude should have been selected.
+
+Before invoking `run`, reject any caller-supplied permission-mode, tool allow/deny/restrict, or permission-bypass option — including `--permission-mode`, `--allowed-tools`, `--allowedTools`, `--disallowed-tools`, `--disallowedTools`, `--tools`, and `--dangerously-skip-permissions` (including `--flag=value` forms) — and name the exact rejected option. Do not spawn Claude after rejection. `Bash`, `Edit`, `Write`, and `NotebookEdit` are never added to the allowlist.
+
+Consultation is foreground only. Return native stdout, stderr, and exit status without a Plugin result envelope or substitute answer. On failure, denial, or a Claude request for unavailable authority, preserve native output unchanged. Do not retry at broader permission and do not substitute a Codex-authored answer. Only when Claude, the shell, or the Codex host supplies an explicit truncation signal, add a separate `PARTIAL OUTPUT` label outside the unchanged payload. Without an explicit signal, make no truncation claim.
+
+Review, write delegation, and concurrency recipes are added by later Plugin stories.

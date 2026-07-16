@@ -328,7 +328,8 @@ test("package and discovery contract is exact", () => {
   assert.match(readme, /agents attach <id>/);
   assert.match(readme, /agents stop <id>/);
   assert.match(readme, /agents --cwd <absolute-directory-path>/);
-  assert.match(readme, /Consultation.*review.*write delegation.*and concurrency remain unavailable/s);
+  assert.match(readme, /read-only consultation/);
+  assert.match(readme, /Review.*write delegation.*and concurrency remain unavailable/s);
 });
 
 test("discovery content remains approved and policy-neutral", () => {
@@ -455,7 +456,21 @@ test("discovery content remains approved and policy-neutral", () => {
       "",
       "`agents --cwd <abs>` opens the native agent view scoped to that directory with inherited terminal I/O. Do not scrape, reinterpret, or automate the native UI behavior.",
       "",
-      "Consultation, review, write delegation, and concurrency recipes are added by later Plugin stories.",
+      "## Consultation (read-only)",
+      "",
+      "After readiness reports `ready`, compose the `run` command with fixed read-only native authority after the adapter `--` delimiter:",
+      "",
+      "```text",
+      "node <absolute-adapter-path> run --cwd <absolute-repository-path> -- --permission-mode plan --allowed-tools Read Grep Glob",
+      "```",
+      "",
+      "Write the complete caller-authored task through the host process API's stdin/input channel, then close EOF. Do not use `echo`, `printf`, command substitution, or an interpolating heredoc. The task reaches Claude verbatim as one positional argv value; the Plugin adds no opinion about whether Claude should have been selected.",
+      "",
+      "Before invoking `run`, reject any caller-supplied permission-mode, tool allow/deny/restrict, or permission-bypass option — including `--permission-mode`, `--allowed-tools`, `--allowedTools`, `--disallowed-tools`, `--disallowedTools`, `--tools`, and `--dangerously-skip-permissions` (including `--flag=value` forms) — and name the exact rejected option. Do not spawn Claude after rejection. `Bash`, `Edit`, `Write`, and `NotebookEdit` are never added to the allowlist.",
+      "",
+      "Consultation is foreground only. Return native stdout, stderr, and exit status without a Plugin result envelope or substitute answer. On failure, denial, or a Claude request for unavailable authority, preserve native output unchanged. Do not retry at broader permission and do not substitute a Codex-authored answer. Only when Claude, the shell, or the Codex host supplies an explicit truncation signal, add a separate `PARTIAL OUTPUT` label outside the unchanged payload. Without an explicit signal, make no truncation claim.",
+      "",
+      "Review, write delegation, and concurrency recipes are added by later Plugin stories.",
       "",
     ].join("\n"),
   );
@@ -1555,4 +1570,45 @@ test("two simultaneous background ids resolve to only their own entry", () => {
   assert.equal(status2.result.status, 0);
   assert.deepEqual(JSON.parse(status2.result.stdout), entries[1]);
   assert.ok(!status2.result.stdout.includes("BG-1"), "BG-2 result must not contain BG-1");
+});
+
+test("consultation recipe documents the exact read-only allowlist and rejection contract", () => {
+  const skill = readFileSync(join(pluginRoot, "skills", "invoke-claude", "SKILL.md"), "utf8");
+  assert.match(skill, /--permission-mode plan/);
+  assert.match(skill, /--allowed-tools Read Grep Glob/);
+  // rejected-override family must all be named
+  assert.match(skill, /--permission-mode/);
+  assert.match(skill, /--allowed-tools/);
+  assert.match(skill, /--allowedTools/);
+  assert.match(skill, /--disallowed-tools/);
+  assert.match(skill, /--disallowedTools/);
+  assert.match(skill, /--tools/);
+  assert.match(skill, /--dangerously-skip-permissions/);
+  // verbatim/no-rewrite wording
+  assert.match(skill, /verbatim/);
+  // no-retry/no-substitute wording
+  assert.match(skill, /Do not retry at broader permission/);
+  assert.match(skill, /do not substitute/);
+});
+
+test("consultation authority argv transports exactly through run", () => {
+  const task = "investigate this issue";
+  const consultationNativeArgs = ["--permission-mode", "plan", "--allowed-tools", "Read", "Grep", "Glob"];
+  const expectedArguments = [...ownedForegroundArguments, ...consultationNativeArgs, "--", task];
+  const nativeJson = '{"type":"result","result":"ok","session_id":"session-consult-1","usage":{"input_tokens":5}}\n';
+  const responses = {
+    [JSON.stringify(expectedArguments)]: { status: 0, stdout: nativeJson },
+  };
+
+  const { result, calls, invocations } = runAdapter({
+    args: ["run", "--cwd", repoRoot, "--", ...consultationNativeArgs],
+    input: task,
+    responses,
+  });
+  assert.equal(result.status, 0);
+  assert.equal(result.stdout, nativeJson);
+  assert.equal(result.stderr, "");
+  assert.deepEqual(calls, [expectedArguments]);
+  assert.equal(invocations[0].cwd, resolve(repoRoot));
+  assert.equal(invocations[0].stdin, "");
 });
