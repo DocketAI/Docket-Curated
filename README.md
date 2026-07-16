@@ -2,7 +2,7 @@
 
 `claude-code` is a Codex Plugin that will let Codex invoke and communicate with the user's existing Claude Code CLI and native sessions. It does not install, configure, authenticate, bundle, or replace Claude Code.
 
-The Plugin currently provides marketplace packaging, skill discovery, readiness diagnostics, fresh foreground Claude execution, session resume and handoff, background session launch and observation, background session attach and stop lifecycle, read-only consultation, Normal Review, and Adversarial Review. Write delegation and concurrency are implemented by later stories.
+The Plugin currently provides marketplace packaging, skill discovery, readiness diagnostics, fresh foreground Claude execution, session resume and handoff, background session launch and observation, background session attach and stop lifecycle, read-only consultation, Normal Review, Adversarial Review, and write delegation. Concurrency is implemented by a later story.
 
 ## Requirements
 
@@ -138,7 +138,7 @@ Before invoking `run`, reject any caller-supplied `--permission-mode`, `--allowe
 
 Consultation is foreground only. Native stdout, stderr, and numeric exit status pass through without a Plugin result envelope or substitute answer. On failure, denial, or a Claude request for unavailable authority, native output is preserved unchanged. The Plugin never retries at broader permission and never substitutes a Codex-authored answer.
 
-Write delegation and concurrency remain unavailable at this story boundary.
+Concurrency remains unavailable at this story boundary.
 
 ## Ask Claude for a defect-focused Normal Review
 
@@ -180,6 +180,24 @@ Before invoking `run`, reject any caller-supplied `--permission-mode`, `--allowe
 Send the established target descriptor and the caller's complete focus text, scope, constraints, and requested challenge areas through the host process API's stdin/input channel and close EOF. Do not interpolate the task into a shell command. The target descriptor and focus instructions reach Claude verbatim; the Plugin adds no semantic rewriting.
 
 Adversarial Review is foreground only. Findings challenge assumptions, tradeoffs, alternatives, and failure modes while addressing the supplied focus. Native stdout, stderr, and numeric exit status pass through without a Plugin result envelope or substitute answer. On failure, denial, or no result, native output is preserved unchanged. The Plugin never retries at broader permission and never fabricates a finding, a successful review, or substitutes a Normal Review or a Codex-authored critique.
+
+## Delegate explicit write-capable work
+
+After readiness reports `ready`, compose the adapter `run` command with the caller-selected write authority after the adapter `--` delimiter. An illustrative caller-composed authority (the caller selects these; the Plugin selects none on its own):
+
+```text
+node <absolute-adapter-path> run --cwd <absolute-repository-path> -- --permission-mode acceptEdits --allowed-tools Read Grep Glob Edit Write
+```
+
+Write tools and a write-capable permission mode are present only when the caller explicitly includes them after the adapter `--` delimiter. The Plugin never adds `--dangerously-skip-permissions`; if the caller does not explicitly select permission bypass, none is present. A denial is returned without retry at broader authority.
+
+Every caller-selected authority remains subject to the host Codex authority boundary and Claude's native validation; the recipe asserts no authority the caller did not request.
+
+Send the complete caller-authored task, scope, constraints, and coordination instructions through the host process API's stdin/input channel and close EOF. Do not interpolate the task into a shell command. The complete instructions reach Claude verbatim; the Plugin adds no coordination policy and neither enforces, rejects, nor supplements caller coordination instructions about file scopes, worktrees, locks, or other agents.
+
+Claude reports the files it touched on completion. Native stdout, stderr, and numeric exit status pass through without a Plugin result envelope. Findings, evidence, uncertainty, native metadata, and continuation identifiers are preserved. When the result exits `0` and the native JSON carries a `session_id` field, present that exact identifier and the directly usable `claude --resume <session_id>` command for handoff. Codex remains responsible for inspecting changes, coordinating other agents, testing, synthesis, and follow-up.
+
+On failure, denial, or partial completion, native stdout, stderr, exit status, permission evidence, partial result, and continuation information remain available unchanged. The Plugin neither rolls back repository changes nor silently finishes the work itself.
 
 ## Test
 

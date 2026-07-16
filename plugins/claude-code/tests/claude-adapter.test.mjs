@@ -331,7 +331,8 @@ test("package and discovery contract is exact", () => {
   assert.match(readme, /read-only consultation/);
   assert.match(readme, /defect-focused Normal Review/);
   assert.match(readme, /focused Adversarial Review/);
-  assert.match(readme, /[Ww]rite delegation.*and concurrency remain unavailable/s);
+  assert.match(readme, /[Dd]elegate explicit write-capable work/);
+  assert.match(readme, /[Cc]oncurrency remains unavailable/);
 });
 
 test("discovery content remains approved and policy-neutral", () => {
@@ -511,7 +512,27 @@ test("discovery content remains approved and policy-neutral", () => {
       "",
       "Adversarial Review is foreground only. Findings challenge assumptions, tradeoffs, alternatives, and failure modes while addressing the supplied focus. Return native stdout, stderr, and exit status without a Plugin result envelope or substitute answer. On failure, denial, or no result, native output is preserved unchanged. Do not retry at broader permission and do not fabricate a finding or a successful review and do not substitute a Normal Review or a Codex-authored critique. Only when Claude, the shell, or the Codex host supplies an explicit truncation signal, add a separate `PARTIAL OUTPUT` label outside the unchanged payload and retain the exact Session Identifier or resume reference. Without an explicit signal, make no truncation claim.",
       "",
-      "Write delegation and concurrency recipes are added by later Plugin stories.",
+      "## Write Delegation (explicit write authority)",
+      "",
+      "After readiness reports `ready`, compose the `run` command with the caller-selected write authority after the adapter `--` delimiter. An illustrative caller-composed authority (the caller selects these; the Plugin selects none on its own):",
+      "",
+      "```text",
+      "node <absolute-adapter-path> run --cwd <absolute-repository-path> -- --permission-mode acceptEdits --allowed-tools Read Grep Glob Edit Write",
+      "```",
+      "",
+      "Write tools and a write-capable permission mode are present only when the caller explicitly includes them after the adapter `--` delimiter. The Plugin never adds `--dangerously-skip-permissions`; if the caller does not explicitly select permission bypass, none is present. A denial by Claude or the host Codex boundary is returned as-is; the Plugin never retries at broader authority.",
+      "",
+      "Every caller-selected authority remains subject to the host Codex authority boundary and Claude's native validation; the recipe asserts no authority the caller did not request.",
+      "",
+      "Write the complete caller-authored task, scope, constraints, and coordination instructions — including any instructions mentioning other agents, file scopes, worktrees, locks, or concurrency — through the host process API's stdin/input channel, then close EOF. Do not use `echo`, `printf`, command substitution, or an interpolating heredoc. The complete instructions reach Claude verbatim as one positional argv value with no semantic rewriting and no truncation; the Plugin adds no coordination policy and neither enforces, rejects, nor supplements caller coordination instructions.",
+      "",
+      "Claude reports the files it touched on completion. Return native stdout, stderr, and exit status without a Plugin result envelope. Findings, evidence, uncertainty, native metadata, and continuation identifiers are preserved. When the result exits `0` and the native JSON carries a `session_id` field, present that exact identifier and the directly usable `claude --resume <session_id>` command for handoff. Codex remains responsible for inspecting changes, coordinating other agents, testing, synthesis, and follow-up.",
+      "",
+      "On failure, denial, or partial completion, native stdout, stderr, exit status, permission evidence, partial result, and continuation information remain available unchanged. The Plugin neither rolls back repository changes nor silently finishes the work itself. Do not retry at broader authority.",
+      "",
+      "Only when Claude, the shell, or the Codex host supplies an explicit truncation signal, add a separate `PARTIAL OUTPUT` label outside the unchanged payload and retain the exact Session Identifier or resume reference. Without an explicit signal, make no truncation claim.",
+      "",
+      "Concurrency recipes are added by a later Plugin story.",
       "",
     ].join("\n"),
   );
@@ -1763,4 +1784,51 @@ test("adversarial review authority argv transports exactly through run", () => {
   assert.deepEqual(calls, [expectedArguments]);
   assert.equal(invocations[0].cwd, resolve(repoRoot));
   assert.equal(invocations[0].stdin, "");
+});
+
+test("write delegation recipe documents explicit caller-selected authority, no implicit bypass, and no coordination policy", () => {
+  const skill = readFileSync(join(pluginRoot, "skills", "invoke-claude", "SKILL.md"), "utf8");
+  // heading
+  assert.match(skill, /## Write Delegation \(explicit write authority\)/);
+  // caller-selected-authority wording
+  assert.match(skill, /only when the caller explicitly/);
+  // no-implicit-bypass / never adds --dangerously-skip-permissions
+  assert.match(skill, /never adds `--dangerously-skip-permissions`/);
+  // no-retry-on-denial wording
+  assert.match(skill, /never retries at broader authority/);
+  // verbatim transport wording
+  assert.match(skill, /verbatim as one positional argv value/);
+  // no-coordination-policy wording (worktrees/locks/other agents)
+  assert.match(skill, /worktrees.*locks.*other agents|other agents.*worktrees.*locks/s);
+  // touched-file reporting wording
+  assert.match(skill, /files it touched/);
+  // no-rollback / no-silent-completion wording
+  assert.match(skill, /neither rolls back.*nor silently/s);
+});
+
+test("write delegation caller-selected authority transports exactly through run", () => {
+  const task = "implement this feature with write access";
+  const writeAuthority = [
+    "--permission-mode", "acceptEdits",
+    "--allowed-tools", "Read", "Grep", "Glob", "Edit", "Write",
+  ];
+  const expectedArguments = [...ownedForegroundArguments, ...writeAuthority, "--", task];
+  const nativeJson = '{"type":"result","result":"ok","session_id":"session-write-1","usage":{"input_tokens":7}}\n';
+  const responses = {
+    [JSON.stringify(expectedArguments)]: { status: 0, stdout: nativeJson },
+  };
+
+  const { result, calls, invocations } = runAdapter({
+    args: ["run", "--cwd", repoRoot, "--", ...writeAuthority],
+    input: task,
+    responses,
+  });
+  assert.equal(result.status, 0);
+  assert.equal(result.stdout, nativeJson);
+  assert.equal(result.stderr, "");
+  assert.deepEqual(calls, [expectedArguments]);
+  assert.equal(invocations[0].cwd, resolve(repoRoot));
+  assert.equal(invocations[0].stdin, "");
+  // the Plugin must not have injected --dangerously-skip-permissions
+  assert.ok(!calls[0].includes("--dangerously-skip-permissions"), "Plugin must not add bypass");
 });
