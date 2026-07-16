@@ -139,4 +139,20 @@ Write the established target descriptor and the complete caller-authored review 
 
 Normal Review is foreground only. Findings are defect-focused correctness assessments. Return native stdout, stderr, and exit status without a Plugin result envelope or substitute answer. On failure, denial, or no result, native output is preserved unchanged. Do not retry at broader permission and do not fabricate a finding or a successful review and do not substitute a Codex-authored critique. Only when Claude, the shell, or the Codex host supplies an explicit truncation signal, add a separate `PARTIAL OUTPUT` label outside the unchanged payload and retain the exact Session Identifier or resume reference. Without an explicit signal, make no truncation claim.
 
+## Adversarial Review (assumption-challenging, read-only)
+
+After readiness reports `ready`, inherit the Normal Review section's two review targets, read-only Git preflight, unresolvable-base pre-spawn failure with no fallback, and empty-target no-spawn diagnostic exactly, then compose the `run` command with fixed read-only native authority after the adapter `--` delimiter:
+
+```text
+node <absolute-adapter-path> run --cwd <absolute-repository-path> -- --permission-mode plan --allowed-tools Read Grep Glob "Bash(git status *)" "Bash(git diff *)" "Bash(git merge-base *)" --disallowed-tools Edit Write NotebookEdit
+```
+
+The authority argv is byte-identical to Normal Review. On a clean Working Tree Review Target or an empty `merge-base(<base>, HEAD)..HEAD` range, return exactly `No reviewable changes found for <target>. Claude was not invoked.` before calling `run`. Substitute no other target, inspect no unrelated content, and fabricate no findings. If the base branch cannot be resolved or has no usable merge base, the review fails before Claude starts and reports the target-resolution failure; there is no silent fallback to the working tree or another base.
+
+Before invoking `run`, reject any caller-supplied permission-mode, tool allow/deny/restrict, permission-bypass, or target-changing option — including `--permission-mode`, `--allowed-tools`, `--allowedTools`, `--disallowed-tools`, `--disallowedTools`, `--tools`, `--dangerously-skip-permissions`, and `--add-dir` (including `--flag=value` forms) — and name the exact rejected option. Do not spawn Claude after rejection.
+
+Write the established target descriptor and the caller's complete focus text, scope, constraints, and requested challenge areas through the host process API's stdin/input channel, then close EOF. Do not use `echo`, `printf`, command substitution, or an interpolating heredoc. The target descriptor and focus instructions reach Claude verbatim as one positional argv value; the Plugin adds no semantic rewriting and no opinion about whether Claude should have been selected.
+
+Adversarial Review is foreground only. Findings challenge assumptions, tradeoffs, alternatives, and failure modes while addressing the supplied focus. Return native stdout, stderr, and exit status without a Plugin result envelope or substitute answer. On failure, denial, or no result, native output is preserved unchanged. Do not retry at broader permission and do not fabricate a finding or a successful review and do not substitute a Normal Review or a Codex-authored critique. Only when Claude, the shell, or the Codex host supplies an explicit truncation signal, add a separate `PARTIAL OUTPUT` label outside the unchanged payload and retain the exact Session Identifier or resume reference. Without an explicit signal, make no truncation claim.
+
 Write delegation and concurrency recipes are added by later Plugin stories.

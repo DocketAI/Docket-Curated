@@ -330,7 +330,8 @@ test("package and discovery contract is exact", () => {
   assert.match(readme, /agents --cwd <absolute-directory-path>/);
   assert.match(readme, /read-only consultation/);
   assert.match(readme, /defect-focused Normal Review/);
-  assert.match(readme, /Adversarial review.*write delegation.*and concurrency remain unavailable/s);
+  assert.match(readme, /focused Adversarial Review/);
+  assert.match(readme, /[Ww]rite delegation.*and concurrency remain unavailable/s);
 });
 
 test("discovery content remains approved and policy-neutral", () => {
@@ -493,6 +494,22 @@ test("discovery content remains approved and policy-neutral", () => {
       "Write the established target descriptor and the complete caller-authored review instructions through the host process API's stdin/input channel, then close EOF. Do not use `echo`, `printf`, command substitution, or an interpolating heredoc. The target descriptor and instructions reach Claude verbatim as one positional argv value; the Plugin adds no semantic rewriting and no opinion about whether Claude should have been selected.",
       "",
       "Normal Review is foreground only. Findings are defect-focused correctness assessments. Return native stdout, stderr, and exit status without a Plugin result envelope or substitute answer. On failure, denial, or no result, native output is preserved unchanged. Do not retry at broader permission and do not fabricate a finding or a successful review and do not substitute a Codex-authored critique. Only when Claude, the shell, or the Codex host supplies an explicit truncation signal, add a separate `PARTIAL OUTPUT` label outside the unchanged payload and retain the exact Session Identifier or resume reference. Without an explicit signal, make no truncation claim.",
+      "",
+      "## Adversarial Review (assumption-challenging, read-only)",
+      "",
+      "After readiness reports `ready`, inherit the Normal Review section's two review targets, read-only Git preflight, unresolvable-base pre-spawn failure with no fallback, and empty-target no-spawn diagnostic exactly, then compose the `run` command with fixed read-only native authority after the adapter `--` delimiter:",
+      "",
+      "```text",
+      "node <absolute-adapter-path> run --cwd <absolute-repository-path> -- --permission-mode plan --allowed-tools Read Grep Glob \"Bash(git status *)\" \"Bash(git diff *)\" \"Bash(git merge-base *)\" --disallowed-tools Edit Write NotebookEdit",
+      "```",
+      "",
+      "The authority argv is byte-identical to Normal Review. On a clean Working Tree Review Target or an empty `merge-base(<base>, HEAD)..HEAD` range, return exactly `No reviewable changes found for <target>. Claude was not invoked.` before calling `run`. Substitute no other target, inspect no unrelated content, and fabricate no findings. If the base branch cannot be resolved or has no usable merge base, the review fails before Claude starts and reports the target-resolution failure; there is no silent fallback to the working tree or another base.",
+      "",
+      "Before invoking `run`, reject any caller-supplied permission-mode, tool allow/deny/restrict, permission-bypass, or target-changing option — including `--permission-mode`, `--allowed-tools`, `--allowedTools`, `--disallowed-tools`, `--disallowedTools`, `--tools`, `--dangerously-skip-permissions`, and `--add-dir` (including `--flag=value` forms) — and name the exact rejected option. Do not spawn Claude after rejection.",
+      "",
+      "Write the established target descriptor and the caller's complete focus text, scope, constraints, and requested challenge areas through the host process API's stdin/input channel, then close EOF. Do not use `echo`, `printf`, command substitution, or an interpolating heredoc. The target descriptor and focus instructions reach Claude verbatim as one positional argv value; the Plugin adds no semantic rewriting and no opinion about whether Claude should have been selected.",
+      "",
+      "Adversarial Review is foreground only. Findings challenge assumptions, tradeoffs, alternatives, and failure modes while addressing the supplied focus. Return native stdout, stderr, and exit status without a Plugin result envelope or substitute answer. On failure, denial, or no result, native output is preserved unchanged. Do not retry at broader permission and do not fabricate a finding or a successful review and do not substitute a Normal Review or a Codex-authored critique. Only when Claude, the shell, or the Codex host supplies an explicit truncation signal, add a separate `PARTIAL OUTPUT` label outside the unchanged payload and retain the exact Session Identifier or resume reference. Without an explicit signal, make no truncation claim.",
       "",
       "Write delegation and concurrency recipes are added by later Plugin stories.",
       "",
@@ -1681,6 +1698,62 @@ test("normal review authority argv transports exactly through run", () => {
 
   const { result, calls, invocations } = runAdapter({
     args: ["run", "--cwd", repoRoot, "--", ...normalReviewNativeArgs],
+    input: task,
+    responses,
+  });
+  assert.equal(result.status, 0);
+  assert.equal(result.stdout, nativeJson);
+  assert.equal(result.stderr, "");
+  assert.deepEqual(calls, [expectedArguments]);
+  assert.equal(invocations[0].cwd, resolve(repoRoot));
+  assert.equal(invocations[0].stdin, "");
+});
+
+test("adversarial review recipe documents inherited target rules, authority, and adversarial framing", () => {
+  const skill = readFileSync(join(pluginRoot, "skills", "invoke-claude", "SKILL.md"), "utf8");
+  // heading
+  assert.match(skill, /## Adversarial Review/);
+  // reference to Normal Review target rules
+  assert.match(skill, /Normal Review section/);
+  // exact empty-target diagnostic string
+  assert.match(skill, /No reviewable changes found for <target>\. Claude was not invoked\./);
+  // unresolvable-base no-fallback wording
+  assert.match(skill, /there is no silent fallback to the working tree or another base/);
+  // full authority argv
+  assert.match(skill, /--permission-mode plan/);
+  assert.match(skill, /--allowed-tools Read Grep Glob/);
+  assert.match(skill, /Bash\(git status \*\)/);
+  assert.match(skill, /Bash\(git diff \*\)/);
+  assert.match(skill, /Bash\(git merge-base \*\)/);
+  assert.match(skill, /--disallowed-tools Edit Write NotebookEdit/);
+  // override/--add-dir rejection family
+  assert.match(skill, /--add-dir/);
+  assert.match(skill, /--dangerously-skip-permissions/);
+  // challenge-area wording
+  assert.match(skill, /assumptions.*tradeoffs.*alternatives.*failure modes/s);
+  // complete/verbatim focus transport wording
+  assert.match(skill, /verbatim as one positional argv value/);
+  assert.match(skill, /no semantic rewriting/);
+  // no-substitute-Normal-Review wording
+  assert.match(skill, /do not substitute a Normal Review/);
+});
+
+test("adversarial review authority argv transports exactly through run", () => {
+  const task = "challenge the assumptions and tradeoffs in these changes";
+  const adversarialReviewNativeArgs = [
+    "--permission-mode", "plan",
+    "--allowed-tools", "Read", "Grep", "Glob",
+    "Bash(git status *)", "Bash(git diff *)", "Bash(git merge-base *)",
+    "--disallowed-tools", "Edit", "Write", "NotebookEdit",
+  ];
+  const expectedArguments = [...ownedForegroundArguments, ...adversarialReviewNativeArgs, "--", task];
+  const nativeJson = '{"type":"result","result":"ok","session_id":"session-adversarial-1","usage":{"input_tokens":10}}\n';
+  const responses = {
+    [JSON.stringify(expectedArguments)]: { status: 0, stdout: nativeJson },
+  };
+
+  const { result, calls, invocations } = runAdapter({
+    args: ["run", "--cwd", repoRoot, "--", ...adversarialReviewNativeArgs],
     input: task,
     responses,
   });

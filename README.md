@@ -2,7 +2,7 @@
 
 `claude-code` is a Codex Plugin that will let Codex invoke and communicate with the user's existing Claude Code CLI and native sessions. It does not install, configure, authenticate, bundle, or replace Claude Code.
 
-The Plugin currently provides marketplace packaging, skill discovery, readiness diagnostics, fresh foreground Claude execution, session resume and handoff, background session launch and observation, background session attach and stop lifecycle, read-only consultation, and Normal Review. Adversarial review, write delegation, and concurrency are implemented by later stories.
+The Plugin currently provides marketplace packaging, skill discovery, readiness diagnostics, fresh foreground Claude execution, session resume and handoff, background session launch and observation, background session attach and stop lifecycle, read-only consultation, Normal Review, and Adversarial Review. Write delegation and concurrency are implemented by later stories.
 
 ## Requirements
 
@@ -138,7 +138,7 @@ Before invoking `run`, reject any caller-supplied `--permission-mode`, `--allowe
 
 Consultation is foreground only. Native stdout, stderr, and numeric exit status pass through without a Plugin result envelope or substitute answer. On failure, denial, or a Claude request for unavailable authority, native output is preserved unchanged. The Plugin never retries at broader permission and never substitutes a Codex-authored answer.
 
-Adversarial review, write delegation, and concurrency remain unavailable at this story boundary.
+Write delegation and concurrency remain unavailable at this story boundary.
 
 ## Ask Claude for a defect-focused Normal Review
 
@@ -162,6 +162,24 @@ Before invoking `run`, reject any caller-supplied `--permission-mode`, `--allowe
 Send the established target descriptor and the complete caller-authored review instructions through the host process API's stdin/input channel and close EOF. Do not interpolate the task into a shell command. The target descriptor and instructions reach Claude verbatim; the Plugin adds no semantic rewriting.
 
 Normal Review is foreground only. Findings are defect-focused correctness assessments. Native stdout, stderr, and numeric exit status pass through without a Plugin result envelope or substitute answer. On failure, denial, or no result, native output is preserved unchanged. The Plugin never retries at broader permission and never fabricates a finding, a successful review, or a Codex-authored critique.
+
+## Ask Claude for a focused Adversarial Review
+
+After readiness reports `ready`, inherit the Normal Review target construction, read-only Git preflight, unresolvable-base pre-spawn failure with no fallback, and empty-target no-spawn diagnostic exactly, then compose the adapter `run` command with fixed read-only authority:
+
+```text
+node <absolute-adapter-path> run --cwd <absolute-repository-path> -- --permission-mode plan --allowed-tools Read Grep Glob "Bash(git status *)" "Bash(git diff *)" "Bash(git merge-base *)" --disallowed-tools Edit Write NotebookEdit
+```
+
+The authority argv is byte-identical to Normal Review. Choose exactly one of the two review targets (Working Tree Review Target or Base Branch Review Target) using the same inclusion and exclusion rules as Normal Review. If the base branch cannot be resolved or has no usable merge base, the review fails before Claude starts and reports the target-resolution failure with no silent fallback to the working tree or another base.
+
+On a clean Working Tree Review Target or an empty committed range, return exactly `No reviewable changes found for <target>. Claude was not invoked.` before calling `run`. No substitute target is selected and no findings are fabricated.
+
+Before invoking `run`, reject any caller-supplied `--permission-mode`, `--allowed-tools`, `--allowedTools`, `--disallowed-tools`, `--disallowedTools`, `--tools`, `--dangerously-skip-permissions`, or `--add-dir` option (including `--flag=value` forms) and name the exact rejected option. Do not spawn Claude after rejection.
+
+Send the established target descriptor and the caller's complete focus text, scope, constraints, and requested challenge areas through the host process API's stdin/input channel and close EOF. Do not interpolate the task into a shell command. The target descriptor and focus instructions reach Claude verbatim; the Plugin adds no semantic rewriting.
+
+Adversarial Review is foreground only. Findings challenge assumptions, tradeoffs, alternatives, and failure modes while addressing the supplied focus. Native stdout, stderr, and numeric exit status pass through without a Plugin result envelope or substitute answer. On failure, denial, or no result, native output is preserved unchanged. The Plugin never retries at broader permission and never fabricates a finding, a successful review, or substitutes a Normal Review or a Codex-authored critique.
 
 ## Test
 
