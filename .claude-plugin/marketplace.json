@@ -1,0 +1,11 @@
+{
+  "name": "docket-curated",
+  "owner": {
+    "name": "Docket"
+  },
+  "description": "Docket's curated Claude Code plugins for internal team use.",
+  "metadata": {
+    "pluginRoot": "./plugins"
+  },
+  "plugins": []
+}
