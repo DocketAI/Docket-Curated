@@ -224,7 +224,7 @@ test("package and discovery contract is exact", () => {
     "version",
   ]);
   assert.equal(manifest.name, "claude-code");
-  assert.equal(manifest.version, "0.1.0");
+  assert.equal(manifest.version, "0.1.1");
   assert.equal(manifest.skills, "./skills/");
   assert.deepEqual(Object.keys(manifest.author), ["name"]);
   assert.equal(manifest.author.name, "Maneesh");
@@ -285,6 +285,7 @@ test("package and discovery contract is exact", () => {
   assert.deepEqual(readdirSync(pluginRoot, { recursive: true }).sort(), [
     ".codex-plugin",
     ".codex-plugin/plugin.json",
+    "README.md",
     "scripts",
     "scripts/claude-adapter.mjs",
     "skills",
@@ -309,11 +310,12 @@ test("package and discovery contract is exact", () => {
     assert.equal(existsSync(join(pluginRoot, path)), false);
   }
 
-  const readme = readFileSync(join(repoRoot, "README.md"), "utf8");
+  const marketplaceReadme = readFileSync(join(repoRoot, "README.md"), "utf8");
   assert.match(
-    readme,
+    marketplaceReadme,
     /codex plugin marketplace add git@github\.com:DocketAI\/Docket-Curated\.git --ref main/,
   );
+  const readme = readFileSync(join(pluginRoot, "README.md"), "utf8");
   assert.match(readme, /codex plugin add claude-code@docket-curated/);
   assert.match(readme, /\$claude-code:invoke-claude/);
   assert.match(readme, /check --cwd <absolute-repository-path>/);
@@ -376,6 +378,10 @@ test("discovery content remains approved and policy-neutral", () => {
       "```text",
       "node <absolute-adapter-path> check --cwd <absolute-repository-path>",
       "```",
+      "",
+      "On macOS, Claude Code stores login credentials in Keychain. When Codex uses a sandboxed permission profile, invoke this readiness command with host sandbox escalation (for example, `sandbox_permissions: \"require_escalated\"`) and use the same host escalation for every later adapter command. Do not first run the command inside the sandbox: approval or auto-review does not remove the sandbox unless escalation is requested, and blocked Keychain access can make Claude report `loggedIn: false`.",
+      "",
+      "If host escalation is denied or unavailable, report that result and stop. Do not run `claude auth login` as a workaround, treat a sandbox-produced `loggedIn: false` as proof that the user is logged out, or add `--dangerously-skip-permissions`; host escalation does not broaden any Claude-native permission or tool boundary.",
       "",
       "Continue only when the process exits `0` and its JSON status is `ready`. For every other status, present the unchanged readiness record and its `nextSteps`, then stop. Never execute a next step automatically and never start delegated Claude work after a non-ready result.",
       "",
