@@ -58,7 +58,7 @@ development_status:
   epic-1-retrospective: optional
   epic-2: backlog
   2-1-run-read-only-consultation: done
-  2-2-run-exact-scope-normal-reviews: backlog
+  2-2-run-exact-scope-normal-reviews: done
   2-3-run-focused-adversarial-reviews: backlog
   2-4-delegate-explicit-write-capable-work: backlog
   2-5-orchestrate-concurrent-independent-sessions: backlog

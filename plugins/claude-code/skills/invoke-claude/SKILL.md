@@ -116,4 +116,27 @@ Before invoking `run`, reject any caller-supplied permission-mode, tool allow/de
 
 Consultation is foreground only. Return native stdout, stderr, and exit status without a Plugin result envelope or substitute answer. On failure, denial, or a Claude request for unavailable authority, preserve native output unchanged. Do not retry at broader permission and do not substitute a Codex-authored answer. Only when Claude, the shell, or the Codex host supplies an explicit truncation signal, add a separate `PARTIAL OUTPUT` label outside the unchanged payload. Without an explicit signal, make no truncation claim.
 
-Review, write delegation, and concurrency recipes are added by later Plugin stories.
+## Normal Review (defect-focused, read-only)
+
+After readiness reports `ready`, establish the review target with a read-only Git preflight, then compose the `run` command with fixed read-only native authority after the adapter `--` delimiter:
+
+```text
+node <absolute-adapter-path> run --cwd <absolute-repository-path> -- --permission-mode plan --allowed-tools Read Grep Glob "Bash(git status *)" "Bash(git diff *)" "Bash(git merge-base *)" --disallowed-tools Edit Write NotebookEdit
+```
+
+Choose exactly one of two targets before invoking `run`:
+
+- **Working Tree Review Target:** staged, unstaged, and untracked non-ignored files at invocation time; committed-only and ignored changes excluded. Enumerate the target with `git status`; read untracked file content via the Read tool.
+- **Base Branch Review Target:** committed changes in `merge-base(<base>, HEAD)..HEAD` only; staged, unstaged, untracked, and ignored changes excluded. Resolve the range with `git merge-base`; inspect change content with `git diff`.
+
+Target construction is a read-only Git preflight before invoking `run`. If the base branch cannot be resolved or has no usable merge base, the review fails before Claude starts and reports the target-resolution failure; there is no silent fallback to the working tree or another base.
+
+On a clean Working Tree Review Target or an empty `merge-base(<base>, HEAD)..HEAD` range, return exactly `No reviewable changes found for <target>. Claude was not invoked.` before calling `run`. Substitute no other target, inspect no unrelated content, and fabricate no findings.
+
+Before invoking `run`, reject any caller-supplied permission-mode, tool allow/deny/restrict, permission-bypass, or target-changing option — including `--permission-mode`, `--allowed-tools`, `--allowedTools`, `--disallowed-tools`, `--disallowedTools`, `--tools`, `--dangerously-skip-permissions`, and `--add-dir` (including `--flag=value` forms) — and name the exact rejected option. Do not spawn Claude after rejection.
+
+Write the established target descriptor and the complete caller-authored review instructions through the host process API's stdin/input channel, then close EOF. Do not use `echo`, `printf`, command substitution, or an interpolating heredoc. The target descriptor and instructions reach Claude verbatim as one positional argv value; the Plugin adds no semantic rewriting and no opinion about whether Claude should have been selected.
+
+Normal Review is foreground only. Findings are defect-focused correctness assessments. Return native stdout, stderr, and exit status without a Plugin result envelope or substitute answer. On failure, denial, or no result, native output is preserved unchanged. Do not retry at broader permission and do not fabricate a finding or a successful review and do not substitute a Codex-authored critique. Only when Claude, the shell, or the Codex host supplies an explicit truncation signal, add a separate `PARTIAL OUTPUT` label outside the unchanged payload and retain the exact Session Identifier or resume reference. Without an explicit signal, make no truncation claim.
+
+Write delegation and concurrency recipes are added by later Plugin stories.

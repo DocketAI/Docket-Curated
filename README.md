@@ -2,7 +2,7 @@
 
 `claude-code` is a Codex Plugin that will let Codex invoke and communicate with the user's existing Claude Code CLI and native sessions. It does not install, configure, authenticate, bundle, or replace Claude Code.
 
-The Plugin currently provides marketplace packaging, skill discovery, readiness diagnostics, fresh foreground Claude execution, session resume and handoff, background session launch and observation, background session attach and stop lifecycle, and read-only consultation. Reviews and multi-agent workflows are implemented by later stories.
+The Plugin currently provides marketplace packaging, skill discovery, readiness diagnostics, fresh foreground Claude execution, session resume and handoff, background session launch and observation, background session attach and stop lifecycle, read-only consultation, and Normal Review. Adversarial review, write delegation, and concurrency are implemented by later stories.
 
 ## Requirements
 
@@ -138,7 +138,30 @@ Before invoking `run`, reject any caller-supplied `--permission-mode`, `--allowe
 
 Consultation is foreground only. Native stdout, stderr, and numeric exit status pass through without a Plugin result envelope or substitute answer. On failure, denial, or a Claude request for unavailable authority, native output is preserved unchanged. The Plugin never retries at broader permission and never substitutes a Codex-authored answer.
 
-Review, write delegation, and concurrency remain unavailable at this story boundary.
+Adversarial review, write delegation, and concurrency remain unavailable at this story boundary.
+
+## Ask Claude for a defect-focused Normal Review
+
+After readiness reports `ready`, establish the review target with a read-only Git preflight, then compose the adapter `run` command with fixed read-only authority:
+
+```text
+node <absolute-adapter-path> run --cwd <absolute-repository-path> -- --permission-mode plan --allowed-tools Read Grep Glob "Bash(git status *)" "Bash(git diff *)" "Bash(git merge-base *)" --disallowed-tools Edit Write NotebookEdit
+```
+
+Choose exactly one of two targets before invoking `run`:
+
+- **Working Tree Review Target:** staged, unstaged, and untracked non-ignored files at invocation time; committed-only and ignored changes excluded.
+- **Base Branch Review Target:** committed changes in `merge-base(<base>, HEAD)..HEAD` only; staged, unstaged, untracked, and ignored changes excluded.
+
+Target construction is a read-only Git preflight before invoking `run`. If the base branch cannot be resolved or has no usable merge base, the review fails before Claude starts and reports the target-resolution failure with no silent fallback to the working tree or another base.
+
+On a clean Working Tree Review Target or an empty committed range, return exactly `No reviewable changes found for <target>. Claude was not invoked.` before calling `run`. No substitute target is selected and no findings are fabricated.
+
+Before invoking `run`, reject any caller-supplied `--permission-mode`, `--allowed-tools`, `--allowedTools`, `--disallowed-tools`, `--disallowedTools`, `--tools`, `--dangerously-skip-permissions`, or `--add-dir` option (including `--flag=value` forms) and name the exact rejected option. Do not spawn Claude after rejection.
+
+Send the established target descriptor and the complete caller-authored review instructions through the host process API's stdin/input channel and close EOF. Do not interpolate the task into a shell command. The target descriptor and instructions reach Claude verbatim; the Plugin adds no semantic rewriting.
+
+Normal Review is foreground only. Findings are defect-focused correctness assessments. Native stdout, stderr, and numeric exit status pass through without a Plugin result envelope or substitute answer. On failure, denial, or no result, native output is preserved unchanged. The Plugin never retries at broader permission and never fabricates a finding, a successful review, or a Codex-authored critique.
 
 ## Test
 
