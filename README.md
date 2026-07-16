@@ -22,7 +22,7 @@ codex plugin marketplace add <repository-root>
 Install the Plugin:
 
 ```text
-codex plugin add claude-code@codex-invoke-claude
+codex plugin add claude-code@docket-curated
 ```
 
 Start a new Codex task so the installed skill is loaded. Verify discovery by explicitly invoking:

@@ -202,8 +202,8 @@ const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
 test("package and discovery contract is exact", () => {
   const marketplace = readJson(join(repoRoot, ".agents", "plugins", "marketplace.json"));
   assert.deepEqual(marketplace, {
-    name: "codex-invoke-claude",
-    interface: { displayName: "Codex Invoke Claude" },
+    name: "docket-curated",
+    interface: { displayName: "Docket Curated" },
     plugins: [
       {
         name: "claude-code",
@@ -311,7 +311,7 @@ test("package and discovery contract is exact", () => {
 
   const readme = readFileSync(join(repoRoot, "README.md"), "utf8");
   assert.match(readme, /codex plugin marketplace add <repository-root>/);
-  assert.match(readme, /codex plugin add claude-code@codex-invoke-claude/);
+  assert.match(readme, /codex plugin add claude-code@docket-curated/);
   assert.match(readme, /\$claude-code:invoke-claude/);
   assert.match(readme, /check --cwd <absolute-repository-path>/);
   assert.match(readme, /ready.*missing.*unsupported.*unauthenticated.*unusable/s);

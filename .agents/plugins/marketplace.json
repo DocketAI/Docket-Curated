@@ -1,7 +1,7 @@
 {
-  "name": "codex-invoke-claude",
+  "name": "docket-curated",
   "interface": {
-    "displayName": "Codex Invoke Claude"
+    "displayName": "Docket Curated"
   },
   "plugins": [
     {
