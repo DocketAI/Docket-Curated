@@ -10,7 +10,7 @@
 ## Requirements
 
 - macOS (v1 supported platform)
-- Access to the `DocketAI/Docket-Curated` GitHub repository with working Git SSH authentication
+- Access to the `DocketAI/Docket-Curated` GitHub repository, authenticated over either SSH (keys) or HTTPS (a credential helper or personal access token, e.g. via `gh auth login`)
 
 Individual plugins may add their own requirements — see the plugin's README.
 
@@ -18,8 +18,16 @@ Individual plugins may add their own requirements — see the plugin's README.
 
 ### Codex
 
+Over SSH:
+
 ```text
 codex plugin marketplace add git@github.com:DocketAI/Docket-Curated.git --ref main
+```
+
+Or over HTTPS (if you use a Git credential helper / PAT instead of SSH keys):
+
+```text
+codex plugin marketplace add https://github.com/DocketAI/Docket-Curated.git --ref main
 ```
 
 ### Claude Code
