@@ -332,7 +332,7 @@ test("package and discovery contract is exact", () => {
   assert.match(readme, /defect-focused Normal Review/);
   assert.match(readme, /focused Adversarial Review/);
   assert.match(readme, /[Dd]elegate explicit write-capable work/);
-  assert.match(readme, /[Cc]oncurrency remains unavailable/);
+  assert.match(readme, /[Oo]rchestrate concurrent independent sessions/);
 });
 
 test("discovery content remains approved and policy-neutral", () => {
@@ -532,7 +532,19 @@ test("discovery content remains approved and policy-neutral", () => {
       "",
       "Only when Claude, the shell, or the Codex host supplies an explicit truncation signal, add a separate `PARTIAL OUTPUT` label outside the unchanged payload and retain the exact Session Identifier or resume reference. Without an explicit signal, make no truncation claim.",
       "",
-      "Concurrency recipes are added by a later Plugin story.",
+      "## Concurrent Independent Sessions (orchestration)",
+      "",
+      "Concurrency is achieved by invoking the adapter once per task. Each invocation is an independent native process that returns its own foreground `session_id` or background `id`. The caller holds the task-to-identifier mapping; the Plugin records no mapping and creates no peer-to-peer channel between sessions.",
+      "",
+      "Every follow-up and lifecycle operation — `run --resume <id>`, `status --cwd <cwd> <id>`, `agents logs <id>`, `agents attach <id>`, `agents stop <id>` — addresses only the exact supplied identifier. All other concurrent sessions remain unchanged.",
+      "",
+      "The Plugin creates no scheduler, session database, memory layer, shadow association, or shared mutable state between invocations. Each session receives only its own caller-authored task, scope, constraints, and multi-agent coordination instructions verbatim as one positional argv value. No rewriting, no truncation, and no crossover of prompt, context, state, or result occurs between sessions.",
+      "",
+      "The Plugin imposes no file ownership, locking, worktree, scheduling, synthesis, or recursion policy. Comparing and synthesizing concurrent results is the caller's responsibility.",
+      "",
+      "Independent failure: when one session fails, blocks, or returns partial output while another completes, each native outcome and continuation reference remains independently actionable. One session's outcome is never substituted for or attributed to another.",
+      "",
+      "Only when a native or host boundary supplies an explicit truncation signal, add a separate `PARTIAL OUTPUT` label outside the unchanged payload and retain the exact identifier. Without an explicit signal, make no truncation claim.",
       "",
     ].join("\n"),
   );
@@ -1831,4 +1843,81 @@ test("write delegation caller-selected authority transports exactly through run"
   assert.equal(invocations[0].stdin, "");
   // the Plugin must not have injected --dangerously-skip-permissions
   assert.ok(!calls[0].includes("--dangerously-skip-permissions"), "Plugin must not add bypass");
+});
+
+test("concurrent orchestration recipe documents independent processes, caller-owned mapping, exact-id addressing, and no Plugin state", () => {
+  const skill = readFileSync(join(pluginRoot, "skills", "invoke-claude", "SKILL.md"), "utf8");
+  // heading
+  assert.match(skill, /## Concurrent Independent Sessions \(orchestration\)/);
+  // independent-process-per-invocation wording
+  assert.match(skill, /independent native process/);
+  // caller-owned mapping wording
+  assert.match(skill, /caller holds the task-to-identifier mapping/);
+  // exact-identifier addressing wording
+  assert.match(skill, /exact supplied identifier/);
+  // no-scheduler/session-database/memory-layer/shadow-association wording
+  assert.match(skill, /no scheduler/);
+  assert.match(skill, /session database/);
+  assert.match(skill, /memory layer/);
+  assert.match(skill, /shadow association/);
+  // no-peer-channel wording
+  assert.match(skill, /no peer-to-peer channel/);
+  // verbatim per-session transport wording
+  assert.match(skill, /verbatim as one positional argv value/);
+  // no-coordination-policy wording
+  assert.match(skill, /no file ownership.*locking.*worktree.*scheduling.*synthesis.*recursion policy/s);
+  // independent-failure/no-substitution wording
+  assert.match(skill, /never substituted for or attributed to another/);
+});
+
+test("concurrent sessions stay isolated with zero crossover and independent failure", () => {
+  // Session A: foreground consultation that exits 0 with its own session_id
+  const taskA = "consultation task for session A";
+  const sessionIdA = "session-consult-A";
+  const consultationNativeArgs = ["--permission-mode", "plan", "--allowed-tools", "Read", "Grep", "Glob"];
+  const argsA = [...ownedForegroundArguments, "--session-id", sessionIdA, ...consultationNativeArgs, "--", taskA];
+  const outputA = `{"type":"result","result":"consultation done","session_id":"${sessionIdA}"}\n`;
+
+  const runA = runAdapter({
+    args: ["run", "--cwd", repoRoot, "--session-id", sessionIdA, "--", ...consultationNativeArgs],
+    input: taskA,
+    responses: { [JSON.stringify(argsA)]: { status: 0, stdout: outputA } },
+  });
+
+  // Session B: background run that exits nonzero
+  const taskB = "background task for session B";
+  const bgIdB = "bg-session-B";
+  const argsB = ["--bg", "--session-id", bgIdB, "--", taskB];
+  const outputB = `{"id":"${bgIdB}","status":"failed","error":"background session failed"}\n`;
+
+  const runB = runAdapter({
+    args: ["run", "--cwd", repoRoot, "--background", "--session-id", bgIdB],
+    input: taskB,
+    responses: { [JSON.stringify(argsB)]: { status: 1, stdout: outputB } },
+  });
+
+  // each invocation's argv carries only its own task and identity
+  assert.equal(runA.result.status, 0);
+  assert.deepEqual(runA.calls, [argsA]);
+  assert.ok(runA.calls[0].includes(sessionIdA), "Session A argv must carry its own id");
+  assert.ok(!runA.calls[0].includes(bgIdB), "Session A argv must not carry Session B id");
+  assert.ok(runA.calls[0].includes(taskA), "Session A argv must carry its own task");
+  assert.ok(!runA.calls[0].includes(taskB), "Session A argv must not carry Session B task");
+
+  assert.equal(runB.result.status, 1);
+  assert.deepEqual(runB.calls, [argsB]);
+  assert.ok(runB.calls[0].includes(bgIdB), "Session B argv must carry its own id");
+  assert.ok(!runB.calls[0].includes(sessionIdA), "Session B argv must not carry Session A id");
+  assert.ok(runB.calls[0].includes(taskB), "Session B argv must carry its own task");
+  assert.ok(!runB.calls[0].includes(taskA), "Session B argv must not carry Session A task");
+
+  // one outcome is not substituted for the other; no crossover appears in either result
+  assert.ok(!runA.result.stdout.includes(bgIdB), "Session A output must not reference Session B id");
+  assert.ok(!runB.result.stdout.includes(sessionIdA), "Session B output must not reference Session A id");
+  assert.ok(!runA.result.stdout.includes(taskB), "Session A output must not reference Session B task");
+  assert.ok(!runB.result.stdout.includes(taskA), "Session B output must not reference Session A task");
+
+  // each native outcome is independently actionable
+  assert.equal(runA.result.stdout, outputA);
+  assert.equal(runB.result.stdout, outputB);
 });

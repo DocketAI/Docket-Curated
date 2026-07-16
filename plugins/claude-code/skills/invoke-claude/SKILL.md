@@ -175,4 +175,16 @@ On failure, denial, or partial completion, native stdout, stderr, exit status, p
 
 Only when Claude, the shell, or the Codex host supplies an explicit truncation signal, add a separate `PARTIAL OUTPUT` label outside the unchanged payload and retain the exact Session Identifier or resume reference. Without an explicit signal, make no truncation claim.
 
-Concurrency recipes are added by a later Plugin story.
+## Concurrent Independent Sessions (orchestration)
+
+Concurrency is achieved by invoking the adapter once per task. Each invocation is an independent native process that returns its own foreground `session_id` or background `id`. The caller holds the task-to-identifier mapping; the Plugin records no mapping and creates no peer-to-peer channel between sessions.
+
+Every follow-up and lifecycle operation — `run --resume <id>`, `status --cwd <cwd> <id>`, `agents logs <id>`, `agents attach <id>`, `agents stop <id>` — addresses only the exact supplied identifier. All other concurrent sessions remain unchanged.
+
+The Plugin creates no scheduler, session database, memory layer, shadow association, or shared mutable state between invocations. Each session receives only its own caller-authored task, scope, constraints, and multi-agent coordination instructions verbatim as one positional argv value. No rewriting, no truncation, and no crossover of prompt, context, state, or result occurs between sessions.
+
+The Plugin imposes no file ownership, locking, worktree, scheduling, synthesis, or recursion policy. Comparing and synthesizing concurrent results is the caller's responsibility.
+
+Independent failure: when one session fails, blocks, or returns partial output while another completes, each native outcome and continuation reference remains independently actionable. One session's outcome is never substituted for or attributed to another.
+
+Only when a native or host boundary supplies an explicit truncation signal, add a separate `PARTIAL OUTPUT` label outside the unchanged payload and retain the exact identifier. Without an explicit signal, make no truncation claim.

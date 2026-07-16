@@ -2,7 +2,7 @@
 
 `claude-code` is a Codex Plugin that will let Codex invoke and communicate with the user's existing Claude Code CLI and native sessions. It does not install, configure, authenticate, bundle, or replace Claude Code.
 
-The Plugin currently provides marketplace packaging, skill discovery, readiness diagnostics, fresh foreground Claude execution, session resume and handoff, background session launch and observation, background session attach and stop lifecycle, read-only consultation, Normal Review, Adversarial Review, and write delegation. Concurrency is implemented by a later story.
+The Plugin currently provides marketplace packaging, skill discovery, readiness diagnostics, fresh foreground Claude execution, session resume and handoff, background session launch and observation, background session attach and stop lifecycle, read-only consultation, Normal Review, Adversarial Review, write delegation, and concurrent independent session orchestration.
 
 ## Requirements
 
@@ -138,8 +138,6 @@ Before invoking `run`, reject any caller-supplied `--permission-mode`, `--allowe
 
 Consultation is foreground only. Native stdout, stderr, and numeric exit status pass through without a Plugin result envelope or substitute answer. On failure, denial, or a Claude request for unavailable authority, native output is preserved unchanged. The Plugin never retries at broader permission and never substitutes a Codex-authored answer.
 
-Concurrency remains unavailable at this story boundary.
-
 ## Ask Claude for a defect-focused Normal Review
 
 After readiness reports `ready`, establish the review target with a read-only Git preflight, then compose the adapter `run` command with fixed read-only authority:
@@ -198,6 +196,18 @@ Send the complete caller-authored task, scope, constraints, and coordination ins
 Claude reports the files it touched on completion. Native stdout, stderr, and numeric exit status pass through without a Plugin result envelope. Findings, evidence, uncertainty, native metadata, and continuation identifiers are preserved. When the result exits `0` and the native JSON carries a `session_id` field, present that exact identifier and the directly usable `claude --resume <session_id>` command for handoff. Codex remains responsible for inspecting changes, coordinating other agents, testing, synthesis, and follow-up.
 
 On failure, denial, or partial completion, native stdout, stderr, exit status, permission evidence, partial result, and continuation information remain available unchanged. The Plugin neither rolls back repository changes nor silently finishes the work itself.
+
+## Orchestrate concurrent independent sessions
+
+Invoke the adapter once per task to launch concurrent sessions. Each invocation is an independent native process that returns its own foreground `session_id` or background `id`. The caller holds the task-to-identifier mapping; the Plugin records no mapping and creates no peer-to-peer channel between sessions.
+
+Every follow-up and lifecycle operation — `run --resume <id>`, `status --cwd <cwd> <id>`, `agents logs <id>`, `agents attach <id>`, `agents stop <id>` — addresses only the exact supplied identifier. All other concurrent sessions remain unchanged.
+
+The Plugin creates no scheduler, session database, memory layer, shadow association, or shared mutable state between invocations. Each session receives only its own caller-authored task, scope, constraints, and coordination instructions verbatim; no rewriting, no truncation, and no crossover of prompt, context, state, or result occurs between sessions.
+
+The Plugin imposes no file ownership, locking, worktree, scheduling, synthesis, or recursion policy. Comparing and synthesizing concurrent results is the caller's responsibility.
+
+When one session fails, blocks, or returns partial output while another completes, each native outcome and continuation reference remains independently actionable. One session's outcome is never substituted for or attributed to another.
 
 ## Test
 
